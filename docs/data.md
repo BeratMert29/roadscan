@@ -54,3 +54,16 @@ uv run python scripts/verify_dataset.py data/processed/rdd4_v1 --raw data/raw/RD
 7. No exact (SHA-256) duplicates across splits.
 8. No cross-split same-source pHash pairs within the source threshold.
 9. Manifest consistency (split, source, orig_split, counts, hashes, groups).
+
+## Resampled view: rdd4_v1_d40rs
+`scripts/build_resampled.py` builds `data/processed/rdd4_v1_d40rs`: the rdd4_v1 train split with every
+image that contains D40 listed twice per epoch (2,570 images; 29,388 train entries instead of 26,818; D40
+box share per epoch 11.9% -> 19.8%). Other classes inside those images are repeated as well (e.g. D20 boxes
+7,418 -> 8,811), so this is D40-image oversampling, not D40-only reweighting. All entries are symlinks to
+rdd4_v1 files; its `data.yaml` points val/test to rdd4_v1, so val/test are identical.
+```
+uv run python scripts/build_resampled.py [--overwrite]      # ~10 s; refuses non-sibling --out and dirs it did not create
+```
+Evaluate models trained on it with the default rdd4_v1 `data.yaml` (evaluate.py reads `manifest.csv` from the
+data root, which only rdd4_v1 has). Used by preset `A5_d40rs` (deferred, see CLAUDE.md status).
+
