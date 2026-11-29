@@ -1,0 +1,55 @@
+# Speed benchmark: A5_v8n_s0_fp16
+
+**Headline: 6.03 ms/image median (165.9 FPS), fp16, batch 1, imgsz 640.**
+
+## What is timed
+
+Wall-clock of one full `model.predict(image)` call on a frame already decoded in memory (native resolution), between `torch.cuda.synchronize()` calls. Includes preprocessing (letterbox resize, colour/tensor conversion, host-to-device copy), the forward pass, and postprocessing (NMS, box rescaling, copy to CPU). Excludes disk read, JPEG decoding, drawing/saving, and camera latency. Warm-up calls are discarded.
+
+## Latency (ms per image, pooled over repeats)
+
+| measure | median | mean | p90 | p95 | std |
+|---|---|---|---|---|---|
+| end-to-end (headline) | 6.03 | 7.23 | 7.75 | 22.95 | 4.72 |
+| preprocess (Ultralytics) | 0.69 | 0.67 | 0.85 | 0.90 | 0.17 |
+| inference (Ultralytics) | 4.66 | 5.79 | 6.31 | 21.08 | 4.23 |
+| postprocess (Ultralytics) | 0.61 | 0.63 | 0.92 | 0.99 | 0.68 |
+
+FPS = 1000 / median end-to-end = **165.9**.
+
+## Variation across repeats
+
+| repeat | median ms | FPS |
+|---|---|---|
+| 1 | 6.44 | 155.3 |
+| 2 | 6.40 | 156.2 |
+| 3 | 5.67 | 176.5 |
+
+Across repeat medians: mean 6.17 ms, std 0.436 ms, variance 0.1904 ms^2, CV 7.07 %, range 5.67 - 6.44 ms.
+
+## Secondary: from file path (disk read + JPEG decode included)
+
+| measure | median | mean | p90 | p95 | std |
+|---|---|---|---|---|---|
+| end-to-end incl. read+decode | 7.33 | 11.72 | 24.32 | 28.48 | 8.70 |
+
+FPS = 136.4. An untimed file-path pass runs first, so the OS page cache is warm and disk time is optimistic. Not comparable with the headline number.
+
+## Configuration
+
+- images: 300 of 5746 val images, evenly spaced over the sorted list (`data/processed/rdd4_v1/val/images`)
+- per-source counts: {'China_Drone': 19, 'China_MotorBike': 15, 'Czech': 22, 'India': 61, 'Japan': 81, 'Norway': 64, 'United_States': 38}
+- image size by area (WxH): min 512x512, median 640x640, max 4040x2035
+- warm-up: 50 extra calls + one full untimed pass over all images (plus one untimed file-path pass); repeats: 3
+- batch 1, imgsz 640, conf 0.25, iou 0.7 (default), max_det 300 (default), device cuda:0, fp16
+- GPU activity before: no other compute apps, util samples [0, 0, 0, 0, 0]
+- foreign GPU processes seen during/after the run (sampled once per repeat and at the end): none
+
+## Environment
+
+- GPU: NVIDIA GeForce RTX 4070 SUPER (driver 621.40, CUDA 12.8)
+- torch 2.11.0+cu128, ultralytics 8.4.220, python 3.12.15
+- model: 3138732 params, 8.75 GFLOPs @640 (params/GFLOPs of the unfused fp32 model, computed before the first predict, at imgsz 640)
+- weights: `/home/whis/projects/roadscan/runs/A5_v8n_s0/weights/best.pt`
+- sha256: `745dc8d18a64d46145675eca9726bdb17c12827bf467a6c9a94402fcf8ce862e`
+- timestamp: 2026-11-29T04:30:12+03:00

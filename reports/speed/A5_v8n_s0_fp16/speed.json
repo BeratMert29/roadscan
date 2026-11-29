@@ -1,0 +1,194 @@
+{
+  "name": "A5_v8n_s0_fp16",
+  "reliability": "OK",
+  "config": {
+    "image_dir": "data/processed/rdd4_v1/val/images",
+    "split": "val",
+    "n_images": 300,
+    "image_set": {
+      "selection": "evenly spaced over sorted val list: unique(round(linspace(0, len-1, N)))",
+      "val_total": 5746,
+      "per_source_counts": {
+        "China_Drone": 19,
+        "China_MotorBike": 15,
+        "Czech": 22,
+        "India": 61,
+        "Japan": 81,
+        "Norway": 64,
+        "United_States": 38
+      },
+      "size_min_wxh": "512x512",
+      "size_median_wxh": "640x640",
+      "size_max_wxh": "4040x2035",
+      "size_min_max_width": [
+        512,
+        4040
+      ],
+      "size_min_max_height": [
+        512,
+        2044
+      ]
+    },
+    "first_image": "China_Drone_000003.jpg",
+    "last_image": "United_States_004801.jpg",
+    "warmup": 50,
+    "repeats": 3,
+    "batch": 1,
+    "imgsz": 640,
+    "conf": 0.25,
+    "iou": 0.7,
+    "max_det": 300,
+    "device": "cuda:0",
+    "precision": "fp16",
+    "half": true,
+    "timing": "perf_counter around model.predict(), torch.cuda.synchronize() before and after",
+    "headline_includes": "preprocess + inference + postprocess (NMS) on a pre-decoded frame",
+    "headline_excludes": "disk read, JPEG decode, drawing/saving, camera latency"
+  },
+  "gpu_activity_before": {
+    "compute_apps": [],
+    "utilization_samples_pct": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "busy": false
+  },
+  "foreign_gpu_processes_during_run": [],
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4070 SUPER",
+    "nvidia_driver": "621.40",
+    "torch_cuda": "12.8",
+    "torch": "2.11.0+cu128",
+    "ultralytics": "8.4.220",
+    "python": "3.12.15",
+    "model_params": 3138732,
+    "model_gflops_imgsz640": 8.75,
+    "model_info_note": "params/GFLOPs of the unfused fp32 model, computed before the first predict, at imgsz 640",
+    "weights": "/home/whis/projects/roadscan/runs/A5_v8n_s0/weights/best.pt",
+    "weights_sha256": "745dc8d18a64d46145675eca9726bdb17c12827bf467a6c9a94402fcf8ce862e",
+    "timestamp": "2026-11-29T04:30:12+03:00"
+  },
+  "results": {
+    "preloaded": {
+      "end_to_end_ms": {
+        "median": 6.026359499628597,
+        "mean": 7.226857829987744,
+        "p90": 7.748917098797392,
+        "p95": 22.95348264960921,
+        "std": 4.71587622861945,
+        "min": 3.9455679998354753,
+        "max": 31.42912000112119
+      },
+      "stages_ms": {
+        "preprocess": {
+          "median": 0.6911669997862191,
+          "mean": 0.6680501211162159,
+          "p90": 0.8464149992505554,
+          "p95": 0.8991129490823369,
+          "std": 0.16542326424265535,
+          "min": 0.24836600096023176,
+          "max": 1.3050599991402123
+        },
+        "inference": {
+          "median": 4.660581000280217,
+          "mean": 5.794638446687815,
+          "p90": 6.312215000252763,
+          "p95": 21.08252415036986,
+          "std": 4.232230685034081,
+          "min": 2.974023998831399,
+          "max": 23.624056000699056
+        },
+        "postprocess": {
+          "median": 0.6094400005167699,
+          "mean": 0.6290417877769667,
+          "p90": 0.9198009001920582,
+          "p95": 0.9858199996415346,
+          "std": 0.6758464755311,
+          "min": 0.18583399833005387,
+          "max": 8.788407998508774
+        }
+      },
+      "fps_from_median": 165.93766104754116,
+      "per_repeat_median_ms": [
+        6.439809500079718,
+        6.401003999599197,
+        5.665455501002725
+      ],
+      "per_repeat_fps": [
+        155.2840965229827,
+        156.22549213570488,
+        176.50831426052338
+      ],
+      "repeat_median_spread": {
+        "mean": 6.168756333560547,
+        "std": 0.4363029483706629,
+        "variance": 0.19036026275693335,
+        "cv_pct": 7.072786227541477,
+        "min": 5.665455501002725,
+        "max": 6.439809500079718
+      }
+    },
+    "from_file": {
+      "end_to_end_ms": {
+        "median": 7.332801999837102,
+        "mean": 11.718846328923165,
+        "p90": 24.31805700016412,
+        "p95": 28.484522149938126,
+        "std": 8.697529688472605,
+        "min": 4.6677059999638,
+        "max": 49.93406900030095
+      },
+      "stages_ms": {
+        "preprocess": {
+          "median": 0.7022625004537986,
+          "mean": 0.7062979721922602,
+          "p90": 0.9613739999622339,
+          "p95": 1.014496948391752,
+          "std": 0.19671084495925903,
+          "min": 0.24150599892891478,
+          "max": 1.39330399906612
+        },
+        "inference": {
+          "median": 4.80749999951513,
+          "mean": 6.458999916695676,
+          "p90": 10.465600901079641,
+          "p95": 21.7558735485909,
+          "std": 5.127119646298969,
+          "min": 2.966153999295784,
+          "max": 27.300806999846827
+        },
+        "postprocess": {
+          "median": 0.6471759998021298,
+          "mean": 0.6724118478046471,
+          "p90": 0.9398920998137328,
+          "p95": 1.0706880011639441,
+          "std": 0.7027127496642963,
+          "min": 0.18686499970499426,
+          "max": 4.147085001022788
+        }
+      },
+      "fps_from_median": 136.3735172478699,
+      "per_repeat_median_ms": [
+        7.405108500279312,
+        7.016943999587966,
+        7.475471000361722
+      ],
+      "per_repeat_fps": [
+        135.04191058946418,
+        142.51218194968064,
+        133.77083530276715
+      ],
+      "repeat_median_spread": {
+        "mean": 7.299174500076333,
+        "std": 0.24693776930412561,
+        "variance": 0.06097826190889756,
+        "cv_pct": 3.383091735942786,
+        "min": 7.016943999587966,
+        "max": 7.475471000361722
+      }
+    }
+  }
+}

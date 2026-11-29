@@ -1,0 +1,53 @@
+{
+  "preset": "A5_960",
+  "model": "yolov8n.pt",
+  "data": "/home/whis/projects/roadscan/data/processed/rdd4_v1/data.yaml",
+  "settings": {
+    "imgsz": 960,
+    "batch": 16,
+    "epochs": 100,
+    "patience": 0,
+    "optimizer": "SGD",
+    "lr0": 0.01,
+    "momentum": 0.937,
+    "weight_decay": 0.0005,
+    "cos_lr": false,
+    "workers": 8,
+    "deterministic": true,
+    "amp": true,
+    "plots": true,
+    "hsv_h": 0.015,
+    "hsv_s": 0.7,
+    "hsv_v": 0.4,
+    "degrees": 0.0,
+    "translate": 0.1,
+    "scale": 0.5,
+    "shear": 0.0,
+    "perspective": 0.0,
+    "flipud": 0.0,
+    "fliplr": 0.5,
+    "bgr": 0.0,
+    "mosaic": 1.0,
+    "close_mosaic": 10,
+    "mixup": 0.0,
+    "cutmix": 0.0,
+    "copy_paste": 0.0,
+    "seed": 0,
+    "fraction": 1.0,
+    "cache": false
+  },
+  "sessions": [
+    {
+      "finished": "2026-11-29T20:23:06",
+      "hours": 4.71,
+      "resumed": false
+    }
+  ],
+  "env": {
+    "python": "3.12.15",
+    "torch": "2.11.0+cu128",
+    "ultralytics": "8.4.220",
+    "cuda": "12.8",
+    "gpu": "NVIDIA GeForce RTX 4070 SUPER"
+  }
+}
