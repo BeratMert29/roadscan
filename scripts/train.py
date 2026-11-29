@@ -1,0 +1,108 @@
+"""Train an Ultralytics detector with a named augmentation preset."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import time
+from datetime import datetime
+from pathlib import Path
+
+import torch
+import ultralytics
+from ultralytics import YOLO
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data" / "processed" / "rdd4_v1" / "data.yaml"
+
+COMMON = dict(
+    imgsz=640,
+    batch=16,
+    epochs=100,
+    patience=0,
+    optimizer="SGD",
+    lr0=0.01,
+    momentum=0.937,
+    weight_decay=0.0005,
+    cos_lr=False,
+    workers=8,
+    deterministic=True,
+    amp=True,
+    plots=True,
+)
+
+AUG_OFF = dict(
+    hsv_h=0.0, hsv_s=0.0, hsv_v=0.0,
+    degrees=0.0, translate=0.0, scale=0.0, shear=0.0, perspective=0.0,
+    flipud=0.0, fliplr=0.0, bgr=0.0,
+    mosaic=0.0, close_mosaic=0, mixup=0.0, cutmix=0.0, copy_paste=0.0,
+)
+
+PRESETS: dict[str, dict] = {
+    "B0": {},
+    "A1_geometric": dict(fliplr=0.5, translate=0.1, scale=0.5),
+    "A2_photometric": dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4),
+    "A3_mosaic": dict(mosaic=1.0, close_mosaic=10),
+    "A4_mixup": dict(mixup=0.1),
+    "A5_default": dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, translate=0.1, scale=0.5, fliplr=0.5,
+                       mosaic=1.0, close_mosaic=10),
+}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--preset", required=True, choices=sorted(PRESETS))
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--model", default="yolov8n.pt")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--epochs", type=int, default=None, help="override (smoke tests only)")
+    ap.add_argument("--fraction", type=float, default=1.0, help="train subset fraction (smoke tests only)")
+    ap.add_argument("--cache", default=False, help="False | ram | disk")
+    ap.add_argument("--resume", action="store_true", help="continue an interrupted run from its last.pt")
+    args = ap.parse_args()
+
+    out = ROOT / "runs" / args.name
+    if args.resume:
+        last = out / "weights" / "last.pt"
+        if not last.exists():
+            raise SystemExit(f"Nothing to resume: {last} not found.")
+        if torch.load(last, map_location="cpu", weights_only=False).get("epoch", -1) == -1:
+            raise SystemExit(f"{args.name} already finished; nothing to resume.")
+        start = time.time()
+        YOLO(str(last)).train(resume=True)
+        write_run_info(out, args, None, time.time() - start, resumed=True)
+        return
+    if out.exists():
+        raise SystemExit(f"{out} exists; choose a new --name or pass --resume.")
+
+    cfg = {**COMMON, **AUG_OFF, **PRESETS[args.preset]}
+    if args.epochs is not None:
+        cfg["epochs"] = args.epochs
+    cfg.update(seed=args.seed, fraction=args.fraction, cache=args.cache)
+
+    start = time.time()
+    model = YOLO(args.model)
+    model.train(data=str(DATA), project=str(ROOT / "runs"), name=args.name, exist_ok=False, **cfg)
+    write_run_info(out, args, cfg, time.time() - start)
+
+
+def write_run_info(out: Path, args: argparse.Namespace, cfg: dict | None, seconds: float,
+                   resumed: bool = False) -> None:
+    path = out / "roadscan_run.json"
+    info = json.loads(path.read_text()) if path.exists() else {}
+    if cfg is not None:
+        info.update(preset=args.preset, model=args.model, data=str(DATA), settings=cfg)
+    else:
+        info.setdefault("preset", args.preset)
+        info.setdefault("settings", "see args.yaml")
+    info.setdefault("sessions", []).append(dict(
+        finished=datetime.now().isoformat(timespec="seconds"), hours=round(seconds / 3600, 3), resumed=resumed))
+    info["env"] = dict(python=platform.python_version(), torch=torch.__version__,
+                       ultralytics=ultralytics.__version__, cuda=torch.version.cuda,
+                       gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)
+    path.write_text(json.dumps(info, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()
