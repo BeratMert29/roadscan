@@ -146,13 +146,14 @@ def test_prefix_property_randomized():
 
 def _val_file(tmp_path, **cfg_over):
     cfg = {"split": "val", "weights_sha256": "abc", "partial": False, "iou_match": 0.5, "imgsz": 640,
-           "data": "d.yaml", "nms_iou": 0.7, "max_det": 300} | cfg_over
+           "data": "d.yaml", "nms_iou": 0.7, "max_det": 300, "pred_letterbox": ev.PRED_LETTERBOX} | cfg_over
     f = tmp_path / "v.json"
     f.write_text(json.dumps({"config": cfg, "operating_point": {"conf": 0.2, "conf_source": ev.VAL_SELECTED}}))
     return f
 
 
-RUN_CFG = {"iou_match": 0.5, "imgsz": 640, "data": "d.yaml", "nms_iou": 0.7, "max_det": 300}
+RUN_CFG = {"iou_match": 0.5, "imgsz": 640, "data": "d.yaml", "nms_iou": 0.7, "max_det": 300,
+           "pred_letterbox": ev.PRED_LETTERBOX}
 
 
 def test_policy_partial_val_refused(tmp_path):
@@ -161,7 +162,8 @@ def test_policy_partial_val_refused(tmp_path):
 
 
 @pytest.mark.parametrize("key,bad", [("iou_match", 0.6), ("imgsz", 800), ("nms_iou", 0.5),
-                                     ("max_det", 100), ("data", "other.yaml")])
+                                     ("max_det", 100), ("data", "other.yaml"),
+                                     ("pred_letterbox", None), ("pred_letterbox", "square")])
 def test_policy_setting_mismatch_refused(tmp_path, key, bad):
     f = _val_file(tmp_path, **{key: bad})
     with pytest.raises(ev.EvaluationError, match=key):

@@ -7,8 +7,13 @@ Usage and outputs are in `CLAUDE.md`. This file records the method.
    are taken at its own F1-optimal confidence on the evaluated split, not our operating point (stored as
    `ultralytics.precision_recall_at_internal_f1_conf`).
 2. Own predictions from one `model.predict` call (conf 0.001, NMS IoU 0.7, max_det 300, one class per
-   box, same imgsz), saved to `predictions.npz` in original-image pixels. Operating-point metrics for any
-   threshold are recomputed from this file without running the model again.
+   box, same imgsz, batch 1, `rect=True`), saved to `predictions.npz` in original-image pixels.
+   Operating-point metrics for any threshold are recomputed from this file without running the model again.
+   Batch 1 with `rect=True` gives every image its own minimal letterbox (long side to imgsz, padding only
+   to a stride multiple), exactly what the prototype gets from a default single-image `predict`. Until
+   2026-11-29 predictions used `rect=False` (square 640x640 padding); that changed results noticeably for
+   the no-augmentation baseline (see "Letterbox sensitivity" below), so val files without
+   `pred_letterbox = rect_per_image` are refused by `--conf-from`.
 3. Operating-point metrics (TP/FP/FN, precision, recall, F1) per class and overall (micro), plus a
    per-source breakdown joined via `manifest.csv`.
 4. Image-level metrics at the chosen confidence.
@@ -36,7 +41,8 @@ exact counts for every threshold by filtering `conf >= t` (both sides compared a
 - Defective image: flagged if >= 1 prediction; hit if >= 1 TP. Rates are over defective images.
 
 ## Ultralytics mAP versus own counts
-`model.val` uses rectangular batches and multi-label NMS; `model.predict` does not. Ultralytics mAP and
+`model.val` uses rectangular batches (padding shared per batch of similar aspect ratios) and multi-label
+NMS; our `model.predict` call uses per-image minimal padding and one class per box. Ultralytics mAP and
 our TP/FP/FN/P/R/F1 therefore differ slightly by construction. Report each from its own source and do
 not mix them (in particular not Ultralytics P/R with our counts).
 
@@ -52,3 +58,17 @@ without `--overwrite`.
   marked partial, manifest count check skipped.
 - Overwriting a test output appends a line (timestamp, weights SHA-256, conf, source) to
   `<name>/test_history.log`.
+
+## Letterbox sensitivity (measured 2026-11-29, val)
+`model.val` with `rect=True` (default) versus `rect=False` (square 640x640 padding):
+
+| model | rect=True mAP50-95 | rect=False mAP50-95 |
+|---|---|---|
+| B0 (no augmentation) | 0.174 | 0.189 |
+| A5 (default augmentation) | 0.259 | 0.244 |
+
+B0 was trained only on square-padded images and loses accuracy when the padding layout changes, mostly on
+wide Norway frames (own-prediction recall there 0.177 square vs 0.107 rect at conf 0.24). The measured
+augmentation gain therefore depends on the pipeline (8.5 vs 5.5 points). Reported numbers use the
+deployment layout (rect) on both sides: Ultralytics mAP from `model.val` defaults, operating-point counts
+from per-image rect predictions.

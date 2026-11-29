@@ -25,6 +25,7 @@ DEFAULT_OUT_ROOT = ROOT / "reports" / "eval"
 PRED_CONF = 0.001
 NMS_IOU = 0.7
 MAX_DET = 300
+PRED_LETTERBOX = "rect_per_image"
 CONF_GRID = np.round(np.arange(0.01, 0.9501, 0.01), 2)
 VAL_SELECTED = "selected_on_val_max_micro_f1"
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -273,7 +274,7 @@ def load_manifest(path: Path) -> dict[str, dict[str, str]]:
         return {row["stem"]: row for row in csv.DictReader(f)}
 
 
-def run_predictions(model, images: list[Path], imgsz: int, batch: int, device: str | None):
+def run_predictions(model, images: list[Path], imgsz: int, device: str | None):
     img_idx: list[np.ndarray] = []
     cls_l: list[np.ndarray] = []
     conf_l: list[np.ndarray] = []
@@ -286,7 +287,7 @@ def run_predictions(model, images: list[Path], imgsz: int, batch: int, device: s
         source = Path(tmp) / "sources.txt"
         source.write_text("\n".join(abs_paths) + "\n", encoding="utf-8")
         stream = model.predict(
-            source=str(source), stream=True, batch=batch, imgsz=imgsz, conf=PRED_CONF, rect=False,
+            source=str(source), stream=True, batch=1, imgsz=imgsz, conf=PRED_CONF, rect=True,
             iou=NMS_IOU, max_det=MAX_DET, device=device, verbose=False,
         )
         for r in stream:
@@ -459,7 +460,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--name", required=True, help="run name; output goes to <out-root>/<name>/<split>")
     ap.add_argument("--data", type=Path, default=DEFAULT_DATA)
     ap.add_argument("--imgsz", type=int, default=640)
-    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--batch", type=int, default=16, help="model.val batch; own predictions always use batch 1")
     ap.add_argument("--iou-match", type=float, default=0.5)
     ap.add_argument("--conf", type=float, default=None, help="fixed operating confidence (manual)")
     ap.add_argument("--conf-from", type=Path, default=None, help="val metrics.json to take conf from")
@@ -502,7 +503,7 @@ def run(args: argparse.Namespace, t0: float) -> int:
     conf_fixed, conf_source, warnings = resolve_threshold_policy(
         args.split, args.conf, args.conf_from, weights_sha,
         run_cfg={"iou_match": args.iou_match, "imgsz": args.imgsz, "data": str(args.data),
-                 "nms_iou": NMS_IOU, "max_det": MAX_DET})
+                 "nms_iou": NMS_IOU, "max_det": MAX_DET, "pred_letterbox": PRED_LETTERBOX})
     if out_dir.exists() and args.split == "test":
         with open(out_dir.parent / "test_history.log", "a") as f:
             f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} "
@@ -541,7 +542,7 @@ def run(args: argparse.Namespace, t0: float) -> int:
     t_val = time.time() - t
 
     t = time.time()
-    sizes, preds = run_predictions(model, images, args.imgsz, args.batch, args.device)
+    sizes, preds = run_predictions(model, images, args.imgsz, args.device)
     t_pred = time.time() - t
 
     from PIL import Image
@@ -619,7 +620,8 @@ def run(args: argparse.Namespace, t0: float) -> int:
             "name": args.name, "split": args.split, "weights": str(args.weights),
             "weights_sha256": weights_sha, "data": str(args.data), "imgsz": args.imgsz,
             "batch": args.batch, "iou_match": args.iou_match, "val_conf": PRED_CONF,
-            "nms_iou": NMS_IOU, "max_det": MAX_DET, "limit": args.limit,
+            "nms_iou": NMS_IOU, "max_det": MAX_DET, "pred_letterbox": PRED_LETTERBOX, "pred_batch": 1,
+            "limit": args.limit,
             "partial": bool(args.limit), "device": args.device,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
             "versions": {"python": platform.python_version(), "torch": torch.__version__,
