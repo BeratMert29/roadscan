@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pt
+*.npz
+*.npy
+*.cache
+data/raw/
+data/processed/*/train/
+data/processed/*/val/
+data/processed/*/test/
+runs/logs/
+runs/*/weights/
+runs/*/*.jpg
+reports/**/ultralytics_val/

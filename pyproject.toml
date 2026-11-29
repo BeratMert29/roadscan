@@ -1,0 +1,35 @@
+[project]
+name = "roadscan"
+version = "0.1.0"
+description = "Road-surface defect detection (RDD2022, YOLO) for the VBM689 term project"
+authors = [
+    { name = "Berat Mert", email = "beratmertgokkaya21@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "imagehash>=4.3.2",
+    "matplotlib>=3.11.2",
+    "pandas>=3.1.1",
+    "pillow>=13.0.0",
+    "pyyaml>=6.0.4",
+    "scikit-learn>=1.9.1",
+    "scipy>=1.18.1",
+    "tabulate>=0.10.0",
+    "torch>=2.11.0",
+    "torchvision>=0.26.0",
+    "ultralytics>=8.4.220",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
