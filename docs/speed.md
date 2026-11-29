@@ -6,7 +6,7 @@ comparable only with runs made by this script.
 - **Image set:** N (default 300) val images, evenly spaced over the val list sorted by file stem
   (`unique(round(linspace(0, len-1, N)))`, no RNG), so all sources and frame sizes appear. Test is never
   used. Per-source counts and min/median/max frame size are written to the outputs.
-- **Fixed settings:** batch 1, imgsz 640, conf 0.25, Ultralytics default NMS (iou 0.7, max_det 300),
+- **Fixed settings:** batch 1, imgsz = the model's training size (`--imgsz`, default 640), conf 0.25, Ultralytics default NMS (iou 0.7, max_det 300),
   `cuda:0`. Frames are decoded into memory (OpenCV, BGR, native resolution) before timing.
 - **Timed region:** one full `model.predict(frame)` call, `time.perf_counter()` bracketed by
   `torch.cuda.synchronize()`. Includes letterbox resize, BGR->RGB/tensor conversion, host-to-device copy,

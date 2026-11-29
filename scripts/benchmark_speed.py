@@ -68,7 +68,7 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def environment(model, weights: Path) -> dict:
+def environment(model, weights: Path, imgsz: int) -> dict:
     import torch
     import ultralytics
 
@@ -78,7 +78,7 @@ def environment(model, weights: Path) -> dict:
         from ultralytics.utils.torch_utils import get_flops
 
         params = sum(p.numel() for p in model.model.parameters())
-        gflops = get_flops(model.model, IMGSZ)
+        gflops = get_flops(model.model, imgsz)
     except Exception as e:
         print(f"WARNING: could not read model info: {e}")
         params, gflops = None, None
@@ -87,7 +87,7 @@ def environment(model, weights: Path) -> dict:
         info_note = "GFLOPs unavailable (get_flops returned 0/failed)"
     else:
         gflops = round(float(gflops), 2)
-        info_note = "params/GFLOPs of the unfused fp32 model, computed before the first predict, at imgsz 640"
+        info_note = f"params/GFLOPs of the unfused fp32 model, computed before the first predict, at imgsz {imgsz}"
     return {
         "gpu": torch.cuda.get_device_name(0),
         "nvidia_driver": drv[0] if drv else None,
@@ -96,7 +96,8 @@ def environment(model, weights: Path) -> dict:
         "ultralytics": ultralytics.__version__,
         "python": platform.python_version(),
         "model_params": params,
-        "model_gflops_imgsz640": gflops,
+        "model_gflops": gflops,
+        "model_gflops_imgsz": imgsz,
         "model_info_note": info_note,
         "weights": str(weights),
         "weights_sha256": sha256(weights),
@@ -104,7 +105,7 @@ def environment(model, weights: Path) -> dict:
     }
 
 
-def time_pass(model, inputs: list, half: bool) -> tuple[np.ndarray, np.ndarray]:
+def time_pass(model, inputs: list, half: bool, imgsz: int) -> tuple[np.ndarray, np.ndarray]:
     import torch
 
     e2e = np.empty(len(inputs))
@@ -113,7 +114,7 @@ def time_pass(model, inputs: list, half: bool) -> tuple[np.ndarray, np.ndarray]:
         torch.cuda.synchronize()
         t0 = time.perf_counter()
         res = model.predict(
-            x, imgsz=IMGSZ, conf=CONF, quantize=16 if half else 32, device=DEVICE, batch=1, verbose=False
+            x, imgsz=imgsz, conf=CONF, quantize=16 if half else 32, device=DEVICE, batch=1, verbose=False
         )
         torch.cuda.synchronize()
         e2e[i] = (time.perf_counter() - t0) * 1000.0
@@ -244,7 +245,7 @@ def build_summary(rec: dict) -> str:
         "",
         f"- GPU: {env['gpu']} (driver {env['nvidia_driver']}, CUDA {env['torch_cuda']})",
         f"- torch {env['torch']}, ultralytics {env['ultralytics']}, python {env['python']}",
-        f"- model: {env['model_params']} params, {env['model_gflops_imgsz640']} GFLOPs @640 "
+        f"- model: {env['model_params']} params, {env['model_gflops']} GFLOPs @{env['model_gflops_imgsz']} "
         f"({env['model_info_note']})",
         f"- weights: `{env['weights']}`",
         f"- sha256: `{env['weights_sha256']}`",
@@ -277,6 +278,7 @@ def main() -> int:
     ap.add_argument("--weights", required=True, type=Path)
     ap.add_argument("--name", required=True, help="output folder name under reports/speed/")
     ap.add_argument("--half", action="store_true", help="fp16 inference (default fp32)")
+    ap.add_argument("--imgsz", type=int, default=IMGSZ, help="inference size; use the training size of the model (default 640)")
     ap.add_argument("--n", type=int, default=300, help="number of val images (default 300)")
     ap.add_argument("--warmup", type=int, default=50, help="discarded warm-up calls (default 50)")
     ap.add_argument("--repeats", type=int, default=3, help="timed passes (default 3)")
@@ -348,8 +350,8 @@ def main() -> int:
 
     model = YOLO(str(weights))
     precision = "fp16" if args.half else "fp32"
-    env = environment(model, weights)
-    kw = dict(imgsz=IMGSZ, conf=CONF, quantize=16 if args.half else 32, device=DEVICE, batch=1, verbose=False)
+    env = environment(model, weights, args.imgsz)
+    kw = dict(imgsz=args.imgsz, conf=CONF, quantize=16 if args.half else 32, device=DEVICE, batch=1, verbose=False)
     print(f"Warm-up: {args.warmup} calls + 1 full pass over {len(frames)} images ({precision}) ...")
     for i in range(args.warmup):
         model.predict(frames[i % len(frames)], **kw)
@@ -366,10 +368,10 @@ def main() -> int:
     stg_f = None if args.no_file_pass else np.empty((args.repeats, len(frames), len(STAGES)))
     foreign: list[dict] = []
     for r in range(args.repeats):
-        e2e[r], stg[r] = time_pass(model, frames, args.half)
+        e2e[r], stg[r] = time_pass(model, frames, args.half, args.imgsz)
         msg = f"repeat {r + 1}/{args.repeats}: median {np.median(e2e[r]):.2f} ms"
         if e2e_f is not None:
-            e2e_f[r], stg_f[r] = time_pass(model, str_paths, args.half)
+            e2e_f[r], stg_f[r] = time_pass(model, str_paths, args.half, args.imgsz)
             msg += f" | from file: median {np.median(e2e_f[r]):.2f} ms"
         print(msg)
         fa = foreign_compute_apps()
@@ -399,7 +401,7 @@ def main() -> int:
             "warmup": args.warmup,
             "repeats": args.repeats,
             "batch": 1,
-            "imgsz": IMGSZ,
+            "imgsz": args.imgsz,
             "conf": CONF,
             "iou": 0.7,
             "max_det": 300,

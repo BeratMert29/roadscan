@@ -39,14 +39,21 @@ AUG_OFF = dict(
     mosaic=0.0, close_mosaic=0, mixup=0.0, cutmix=0.0, copy_paste=0.0,
 )
 
+A5_AUG = dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, translate=0.1, scale=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
+
 PRESETS: dict[str, dict] = {
     "B0": {},
     "A1_geometric": dict(fliplr=0.5, translate=0.1, scale=0.5),
     "A2_photometric": dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4),
     "A3_mosaic": dict(mosaic=1.0, close_mosaic=10),
     "A4_mixup": dict(mixup=0.1),
-    "A5_default": dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, translate=0.1, scale=0.5, fliplr=0.5,
-                       mosaic=1.0, close_mosaic=10),
+    "A5_default": dict(A5_AUG),
+    "A5_960": dict(A5_AUG, imgsz=960),
+    "A5_d40rs": dict(A5_AUG),
+}
+
+PRESET_DATA: dict[str, Path] = {
+    "A5_d40rs": ROOT / "data" / "processed" / "rdd4_v1_d40rs" / "data.yaml",
 }
 
 
@@ -76,6 +83,9 @@ def main() -> None:
     if out.exists():
         raise SystemExit(f"{out} exists; choose a new --name or pass --resume.")
 
+    data = PRESET_DATA.get(args.preset, DATA)
+    if not data.exists():
+        raise SystemExit(f"{data} not found; build it first (see docs/data.md).")
     cfg = {**COMMON, **AUG_OFF, **PRESETS[args.preset]}
     if args.epochs is not None:
         cfg["epochs"] = args.epochs
@@ -83,16 +93,16 @@ def main() -> None:
 
     start = time.time()
     model = YOLO(args.model)
-    model.train(data=str(DATA), project=str(ROOT / "runs"), name=args.name, exist_ok=False, **cfg)
-    write_run_info(out, args, cfg, time.time() - start)
+    model.train(data=str(data), project=str(ROOT / "runs"), name=args.name, exist_ok=False, **cfg)
+    write_run_info(out, args, cfg, time.time() - start, data)
 
 
 def write_run_info(out: Path, args: argparse.Namespace, cfg: dict | None, seconds: float,
-                   resumed: bool = False) -> None:
+                   data: Path | None = None, resumed: bool = False) -> None:
     path = out / "roadscan_run.json"
     info = json.loads(path.read_text()) if path.exists() else {}
     if cfg is not None:
-        info.update(preset=args.preset, model=args.model, data=str(DATA), settings=cfg)
+        info.update(preset=args.preset, model=args.model, data=str(data or DATA), settings=cfg)
     else:
         info.setdefault("preset", args.preset)
         info.setdefault("settings", "see args.yaml")
