@@ -2,6 +2,8 @@
 
 Road-surface defect detection on RDD2022 with YOLO. Term project for VBM689 Applications of Deep Learning.
 
+A two-page summary of the work so far, in Turkish, for the team: [PROJE_OZETI.md](PROJE_OZETI.md).
+
 A detector outputs a class, a bounding box and a confidence for four defect types:
 
 | id | code | defect |
