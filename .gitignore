@@ -13,3 +13,6 @@ runs/logs/
 runs/*/weights/
 runs/*/*.jpg
 reports/**/ultralytics_val/
+handoff/
+data/processed/*.verified.json
+runs/_aborted/

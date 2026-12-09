@@ -28,6 +28,9 @@ NAMES = ["D00", "D10", "D20", "D40"]
 CLASS_MAP = {0: 0, 1: 1, 2: 2, 4: 3}
 DROPPED_RAW_CLASS = 3
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+TRACKED_FILES = ("manifest.csv", "dropped.csv", "split_summary.md", "verification_report.md")
+MANIFEST_COLS = ["stem", "source", "orig_split", "split", "group", "sha256", "phash",
+                 *[f"n_{n}" for n in NAMES], "n_dropped_other"]
 SOURCE_THRESHOLDS = {
     "China_Drone": 12, "China_MotorBike": 12, "United_States": 12,
     "India": 10, "Japan": 10,
@@ -208,6 +211,124 @@ def place(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_lf(path: Path, text: str) -> None:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def index_raw(raw: Path) -> dict[str, tuple[Path, str]]:
+    found: dict[str, tuple[Path, str]] = {}
+    for split in RAW_SPLITS:
+        folder = raw / split / "images"
+        if not folder.is_dir():
+            raise SystemExit(f"Raw folder missing: {folder}")
+        for img in sorted(folder.iterdir()):
+            if img.suffix.lower() not in IMG_EXT:
+                continue
+            if img.stem in found:
+                raise SystemExit(f"Duplicate image stem in raw data: {img.stem}")
+            found[img.stem] = (img, split)
+    return found
+
+
+def check_manifest_against_raw(manifest: pd.DataFrame, dropped: pd.DataFrame, raw_index: dict[str, tuple[Path, str]],
+                               workers: int | None) -> tuple[list[str], dict[str, list[str]]]:
+    errors: list[str] = []
+    labels: dict[str, list[str]] = {}
+    stems = manifest["stem"].tolist()
+    if len(set(stems)) != len(stems):
+        errors.append("manifest has duplicate stems")
+    dropped_stems = set(dropped["stem"])
+    if dropped_stems & set(stems):
+        errors.append(f"{len(dropped_stems & set(stems))} stems are both kept and dropped")
+    missing = (set(stems) | dropped_stems) - set(raw_index)
+    extra = set(raw_index) - set(stems) - dropped_stems
+    if missing:
+        errors.append(f"{len(missing)} manifest/dropped images not in raw data, e.g. {sorted(missing)[:3]}")
+    if extra:
+        errors.append(f"{len(extra)} raw images not in manifest/dropped, e.g. {sorted(extra)[:3]}")
+    if errors:
+        return errors, labels
+    rows = manifest.to_dict("records")
+    for r in rows:
+        if raw_index[r["stem"]][1] != r["orig_split"]:
+            errors.append(f"{r['stem']}: raw split {raw_index[r['stem']][1]} != manifest orig_split {r['orig_split']}")
+        if r["split"] not in SPLITS:
+            errors.append(f"{r['stem']}: unknown split {r['split']!r}")
+        lines, counts, other, _ = parse_label(raw_index[r["stem"]][0].parents[1] / "labels" / f"{r['stem']}.txt")
+        labels[r["stem"]] = lines
+        want = [int(r[f"n_{n}"]) for n in NAMES]
+        if counts != want or other != int(r["n_dropped_other"]):
+            errors.append(f"{r['stem']}: label counts {counts}+{other} != manifest {want}+{r['n_dropped_other']}")
+    paths = [str(raw_index[r["stem"]][0]) for r in rows]
+    with ProcessPoolExecutor(workers) as ex:
+        for r, sha in zip(rows, ex.map(sha256_file, paths, chunksize=128)):
+            if sha != r["sha256"].lower():
+                errors.append(f"{r['stem']}: SHA-256 differs from manifest")
+    return errors, labels
+
+
+def build_from_manifest(args: argparse.Namespace) -> None:
+    mpath = args.from_manifest.resolve()
+    dpath = args.dropped.resolve() if args.dropped else mpath.with_name("dropped.csv")
+    out = args.out.resolve()
+    if not mpath.is_file() or not dpath.is_file():
+        raise SystemExit(f"Need both {mpath} and {dpath}.")
+    tracked = {n: (mpath.parent / n).read_bytes() for n in TRACKED_FILES if (mpath.parent / n).is_file()}
+    if out != mpath.parent:
+        tracked.pop("verification_report.md", None)
+    tracked["manifest.csv"] = mpath.read_bytes()
+    tracked["dropped.csv"] = dpath.read_bytes()
+    manifest = pd.read_csv(mpath, dtype=str, keep_default_na=False)
+    dropped = pd.read_csv(dpath, dtype=str, keep_default_na=False)
+    missing_cols = [c for c in MANIFEST_COLS if c not in manifest.columns]
+    if missing_cols:
+        raise SystemExit(f"{mpath} lacks columns {missing_cols}")
+    if out.exists() and not args.overwrite and any((out / sp).exists() for sp in SPLITS):
+        raise SystemExit(f"{out} already holds image folders; pass --overwrite to rebuild.")
+
+    print(f"Reading raw data {args.raw} ...")
+    raw_index = index_raw(args.raw)
+    print(f"  raw images: {len(raw_index)} | manifest: {len(manifest)} | dropped: {len(dropped)}")
+    print("Checking SHA-256, per-class counts and accounting against the manifest ...")
+    errors, labels = check_manifest_against_raw(manifest, dropped, raw_index, args.workers)
+    if errors:
+        print(f"\nERROR: raw data does not match the manifest ({len(errors)} problem(s)). First 10:")
+        for e in errors[:10]:
+            print(f"  - {e}")
+        raise SystemExit("Wrong or corrupted dataset download; nothing was built.")
+
+    tmp = out.with_name(out.name + "_building")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    for sp in SPLITS:
+        (tmp / sp / "images").mkdir(parents=True)
+        (tmp / sp / "labels").mkdir(parents=True)
+    for r in manifest.to_dict("records"):
+        src = raw_index[r["stem"]][0]
+        place(src, tmp / r["split"] / "images" / f"{r['stem']}{src.suffix.lower()}")
+        lines = labels[r["stem"]]
+        write_lf(tmp / r["split"] / "labels" / f"{r['stem']}.txt", "\n".join(lines) + ("\n" if lines else ""))
+    for name, data in tracked.items():
+        (tmp / name).write_bytes(data)
+    cfg = dict(path=str(out), train="train/images", val="val/images", test="test/images",
+               nc=len(NAMES), names=NAMES)
+    write_lf(tmp / "data.yaml", yaml.safe_dump(cfg, sort_keys=False))
+    if out.exists():
+        shutil.rmtree(out)
+    tmp.rename(out)
+    counts = manifest.groupby("split").size().reindex(SPLITS)
+    print(f"Wrote {out} from manifest: " + ", ".join(f"{sp} {int(counts[sp])}" for sp in SPLITS))
+
+
 def summary_tables(df: pd.DataFrame) -> str:
     out = []
     t = df.groupby("split").agg(images=("stem", "size"), empty=("n_boxes", lambda x: int((x == 0).sum())),
@@ -231,8 +352,14 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--workers", type=int, default=None)
     ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--from-manifest", type=Path, default=None,
+                    help="rebuild exactly the split recorded in this manifest.csv (no pHash grouping)")
+    ap.add_argument("--dropped", type=Path, default=None, help="dropped.csv for --from-manifest (default: next to the manifest)")
     args = ap.parse_args()
 
+    if args.from_manifest:
+        build_from_manifest(args)
+        return
     if args.out.exists() and not args.overwrite:
         raise SystemExit(f"{args.out} exists; pass --overwrite to rebuild.")
 
