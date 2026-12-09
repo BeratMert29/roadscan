@@ -2,48 +2,48 @@
 
 - weights: `runs/A5_v8n_s0/weights/best.pt` (SHA-256 `745dc8d18a64d461...`)
 - images: 5746 (2189 defect-free), boxes: 8235
-- imgsz 640, matching IoU >= 0.5, confidence **0.22** (selected_on_val_max_micro_f1)
+- imgsz 640, matching IoU >= 0.5, confidence **0.19** (selected_on_val_max_micro_f1)
 
-## COCO-style metrics (Ultralytics `model.val`, conf 0.001, NMS IoU 0.7)
+## COCO-style metrics (Ultralytics `model.val`, conf 0.001, NMS IoU 0.6)
 
-mAP50 = **0.5120**, mAP50-95 = **0.2591**
+mAP50 = **0.5265**, mAP50-95 = **0.2601**
 
 | class | AP50 | AP50-95 |
 |---|---|---|
-| D00 | 0.5242 | 0.2812 |
-| D10 | 0.5235 | 0.2574 |
-| D20 | 0.6059 | 0.3153 |
-| D40 | 0.3943 | 0.1823 |
+| D00 | 0.5382 | 0.2822 |
+| D10 | 0.5412 | 0.2580 |
+| D20 | 0.6198 | 0.3161 |
+| D40 | 0.4068 | 0.1842 |
 
-Ultralytics P/R at its internal F1-optimal confidence (not our operating point): P = 0.5912, R = 0.4828
+Ultralytics P/R at its internal F1-optimal confidence (not our operating point): P = 0.5887, R = 0.4998
 
-## Operating point (conf 0.22, IoU match 0.5)
+## Operating point (conf 0.19, IoU match 0.5)
 
 | class | TP | FP | FN | precision | recall | F1 |
 |---|---|---|---|---|---|---|
-| D00 | 1834 | 1286 | 2060 | 0.5878 | 0.4710 | 0.5230 |
-| D10 | 850 | 589 | 921 | 0.5907 | 0.4800 | 0.5296 |
-| D20 | 860 | 483 | 730 | 0.6404 | 0.5409 | 0.5864 |
-| D40 | 333 | 231 | 647 | 0.5904 | 0.3398 | 0.4313 |
-| overall | 3877 | 2589 | 4358 | 0.5996 | 0.4708 | 0.5274 |
+| D00 | 1934 | 1394 | 1960 | 0.5811 | 0.4967 | 0.5356 |
+| D10 | 908 | 654 | 863 | 0.5813 | 0.5127 | 0.5449 |
+| D20 | 900 | 516 | 690 | 0.6356 | 0.5660 | 0.5988 |
+| D40 | 361 | 257 | 619 | 0.5841 | 0.3684 | 0.4518 |
+| overall | 4103 | 2821 | 4132 | 0.5926 | 0.4982 | 0.5413 |
 
 ## Image level
 
 | group | images | with prediction | rate | with TP | TP rate |
 |---|---|---|---|---|---|
-| defect-free (false alarm) | 2189 | 153 | 0.0699 | - | - |
-| defective | 3557 | 2912 | 0.8187 | 2537 | 0.7132 |
+| defect-free (false alarm) | 2189 | 187 | 0.0854 | - | - |
+| defective | 3557 | 3018 | 0.8485 | 2632 | 0.7399 |
 
 ## Per source
 
 | source | images | TP | FP | FN | precision | recall | F1 | false-alarm rate |
 |---|---|---|---|---|---|---|---|---|
-| China_Drone | 357 | 290 | 177 | 157 | 0.6210 | 0.6488 | 0.6346 | 0.1410 |
-| China_MotorBike | 293 | 430 | 252 | 165 | 0.6305 | 0.7227 | 0.6735 | 0.2143 |
-| Czech | 424 | 72 | 65 | 204 | 0.5255 | 0.2609 | 0.3487 | 0.0570 |
-| India | 1156 | 319 | 250 | 582 | 0.5606 | 0.3541 | 0.4340 | 0.0739 |
-| Japan | 1574 | 1193 | 751 | 1289 | 0.6137 | 0.4807 | 0.5391 | 0.1243 |
-| Norway | 1222 | 513 | 364 | 1512 | 0.5849 | 0.2533 | 0.3535 | 0.0325 |
-| United_States | 720 | 1060 | 730 | 449 | 0.5922 | 0.7025 | 0.6426 | n/a |
+| China_Drone | 357 | 305 | 178 | 142 | 0.6315 | 0.6823 | 0.6559 | 0.1923 |
+| China_MotorBike | 293 | 447 | 238 | 148 | 0.6526 | 0.7513 | 0.6984 | 0.2143 |
+| Czech | 424 | 82 | 79 | 194 | 0.5093 | 0.2971 | 0.3753 | 0.0760 |
+| India | 1156 | 347 | 283 | 554 | 0.5508 | 0.3851 | 0.4533 | 0.0921 |
+| Japan | 1574 | 1267 | 846 | 1215 | 0.5996 | 0.5105 | 0.5515 | 0.1376 |
+| Norway | 1222 | 561 | 415 | 1464 | 0.5748 | 0.2770 | 0.3739 | 0.0419 |
+| United_States | 720 | 1094 | 782 | 415 | 0.5832 | 0.7250 | 0.6464 | n/a |
 
-Sweep: conf grid 0.01..0.95 step 0.01; best micro F1 0.5274 at conf 0.22.
+Sweep: conf grid 0.01..0.95 step 0.01; best micro F1 0.5413 at conf 0.19.

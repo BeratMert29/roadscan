@@ -6,6 +6,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -23,7 +24,7 @@ DEFAULT_DATA = ROOT / "data" / "processed" / "rdd4_v1" / "data.yaml"
 DEFAULT_OUT_ROOT = ROOT / "reports" / "eval"
 
 PRED_CONF = 0.001
-NMS_IOU = 0.7
+NMS_IOU = 0.6
 MAX_DET = 300
 PRED_LETTERBOX = "rect_per_image"
 CONF_GRID = np.round(np.arange(0.01, 0.9501, 0.01), 2)
@@ -274,7 +275,8 @@ def load_manifest(path: Path) -> dict[str, dict[str, str]]:
         return {row["stem"]: row for row in csv.DictReader(f)}
 
 
-def run_predictions(model, images: list[Path], imgsz: int, device: str | None):
+def run_predictions(model, images: list[Path], imgsz: int, device: str | None, nms_iou: float = NMS_IOU,
+                    augment: bool = False):
     img_idx: list[np.ndarray] = []
     cls_l: list[np.ndarray] = []
     conf_l: list[np.ndarray] = []
@@ -282,16 +284,18 @@ def run_predictions(model, images: list[Path], imgsz: int, device: str | None):
     sizes = np.zeros((len(images), 2), dtype=np.int64)
     seen = np.zeros(len(images), dtype=bool)
     abs_paths = [str(p.absolute()) for p in images]
-    index = {p: i for i, p in enumerate(abs_paths)}
+    index = {p.stem: i for i, p in enumerate(images)}
+    if len(index) != len(images):
+        raise EvaluationError("Duplicate image stems in the split; cannot key predictions by stem.")
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "sources.txt"
         source.write_text("\n".join(abs_paths) + "\n", encoding="utf-8")
         stream = model.predict(
             source=str(source), stream=True, batch=1, imgsz=imgsz, conf=PRED_CONF, rect=True,
-            iou=NMS_IOU, max_det=MAX_DET, device=device, verbose=False,
+            iou=nms_iou, max_det=MAX_DET, augment=augment, device=device, verbose=False,
         )
         for r in stream:
-            i = index.get(str(Path(r.path)))
+            i = index.get(Path(r.path).stem)
             if i is None:
                 raise EvaluationError(f"Prediction for unknown image {r.path}")
             if seen[i]:
@@ -319,9 +323,19 @@ def run_predictions(model, images: list[Path], imgsz: int, device: str | None):
     return sizes, {k: v[order] for k, v in table.items()}
 
 
+def link_or_copy(src: Path, dst: Path) -> None:
+    try:
+        dst.symlink_to(src)
+    except OSError:
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+
 def run_ultralytics_val(model, data_yaml: Path, split: str, images: list[Path], limit: int | None,
                         out_dir: Path, imgsz: int, batch: int, device: str | None, workers: int,
-                        names: list[str]) -> dict:
+                        names: list[str], nms_iou: float = NMS_IOU, augment: bool = False) -> dict:
     import yaml
 
     cfg = yaml.safe_load(data_yaml.read_text())
@@ -331,8 +345,8 @@ def run_ultralytics_val(model, data_yaml: Path, split: str, images: list[Path], 
         (sub / "images").mkdir(parents=True)
         (sub / "labels").mkdir(parents=True)
         for p in images:
-            (sub / "images" / p.name).symlink_to(p.resolve())
-            (sub / "labels" / f"{p.stem}.txt").symlink_to((p.parent.parent / "labels" / f"{p.stem}.txt").resolve())
+            link_or_copy(p.resolve(), sub / "images" / p.name)
+            link_or_copy((p.parent.parent / "labels" / f"{p.stem}.txt").resolve(), sub / "labels" / f"{p.stem}.txt")
         cfg[split] = "images"
         cfg["path"] = str(sub)
         data_arg = out_dir / "_subset" / "data.yaml"
@@ -341,8 +355,8 @@ def run_ultralytics_val(model, data_yaml: Path, split: str, images: list[Path], 
         cfg["path"] = str(base)
         data_arg = data_yaml
     res = model.val(
-        data=str(data_arg), split=split, imgsz=imgsz, batch=batch, conf=PRED_CONF, iou=NMS_IOU,
-        device=device, workers=workers, plots=True, verbose=False,
+        data=str(data_arg), split=split, imgsz=imgsz, batch=batch, conf=PRED_CONF, iou=nms_iou,
+        augment=augment, device=device, workers=workers, plots=True, verbose=False,
         project=str(out_dir), name="ultralytics_val", exist_ok=True,
     )
     if limit:
@@ -420,7 +434,8 @@ def build_summary(m: dict, names: list[str]) -> str:
         f"boxes: {m['counts']['n_boxes']}",
         f"- imgsz {cfg['imgsz']}, matching IoU >= {cfg['iou_match']}, "
         f"confidence **{op['conf']:.2f}** ({op['conf_source']})",
-        "", "## COCO-style metrics (Ultralytics `model.val`, conf 0.001, NMS IoU 0.7)", "",
+        "", f"## COCO-style metrics (Ultralytics `model.val`, conf 0.001, NMS IoU {cfg['nms_iou']}"
+        f"{', TTA' if cfg.get('augment') else ''})", "",
         f"mAP50 = **{uv['map50']:.4f}**, mAP50-95 = **{uv['map50_95']:.4f}**", "",
         md_table(["class", "AP50", "AP50-95"],
                  [[n, v["ap50"], v["ap50_95"]] for n, v in uv["per_class"].items()]), "",
@@ -462,6 +477,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--batch", type=int, default=16, help="model.val batch; own predictions always use batch 1")
     ap.add_argument("--iou-match", type=float, default=0.5)
+    ap.add_argument("--nms-iou", type=float, default=NMS_IOU,
+                    help=f"NMS IoU for model.val and own predictions (default {NMS_IOU}, chosen on val)")
+    ap.add_argument("--augment", action="store_true", help="test-time augmentation (Ultralytics augment=True)")
     ap.add_argument("--conf", type=float, default=None, help="fixed operating confidence (manual)")
     ap.add_argument("--conf-from", type=Path, default=None, help="val metrics.json to take conf from")
     ap.add_argument("--limit", type=int, default=None, help="dev only: first N images by stem (val only)")
@@ -503,7 +521,8 @@ def run(args: argparse.Namespace, t0: float) -> int:
     conf_fixed, conf_source, warnings = resolve_threshold_policy(
         args.split, args.conf, args.conf_from, weights_sha,
         run_cfg={"iou_match": args.iou_match, "imgsz": args.imgsz, "data": str(args.data),
-                 "nms_iou": NMS_IOU, "max_det": MAX_DET, "pred_letterbox": PRED_LETTERBOX})
+                 "nms_iou": args.nms_iou, "augment": args.augment, "max_det": MAX_DET,
+                 "pred_letterbox": PRED_LETTERBOX})
     if out_dir.exists() and args.split == "test":
         with open(out_dir.parent / "test_history.log", "a") as f:
             f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} "
@@ -538,11 +557,11 @@ def run(args: argparse.Namespace, t0: float) -> int:
 
     t = time.time()
     uv = run_ultralytics_val(model, args.data, args.split, images, args.limit, out_dir, args.imgsz,
-                             args.batch, args.device, args.workers, ds_names)
+                             args.batch, args.device, args.workers, ds_names, args.nms_iou, args.augment)
     t_val = time.time() - t
 
     t = time.time()
-    sizes, preds = run_predictions(model, images, args.imgsz, args.device)
+    sizes, preds = run_predictions(model, images, args.imgsz, args.device, args.nms_iou, args.augment)
     t_pred = time.time() - t
 
     from PIL import Image
@@ -620,7 +639,7 @@ def run(args: argparse.Namespace, t0: float) -> int:
             "name": args.name, "split": args.split, "weights": str(args.weights),
             "weights_sha256": weights_sha, "data": str(args.data), "imgsz": args.imgsz,
             "batch": args.batch, "iou_match": args.iou_match, "val_conf": PRED_CONF,
-            "nms_iou": NMS_IOU, "max_det": MAX_DET, "pred_letterbox": PRED_LETTERBOX, "pred_batch": 1,
+            "nms_iou": args.nms_iou, "augment": args.augment, "max_det": MAX_DET, "pred_letterbox": PRED_LETTERBOX, "pred_batch": 1,
             "limit": args.limit,
             "partial": bool(args.limit), "device": args.device,
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,

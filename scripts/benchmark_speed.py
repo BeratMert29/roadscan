@@ -23,6 +23,7 @@ OUT_ROOT = ROOT / "reports" / "speed"
 
 IMGSZ = 640
 CONF = 0.25
+NMS_IOU = 0.6
 DEVICE = "cuda:0"
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 STAGES = ("preprocess", "inference", "postprocess")
@@ -105,7 +106,8 @@ def environment(model, weights: Path, imgsz: int) -> dict:
     }
 
 
-def time_pass(model, inputs: list, half: bool, imgsz: int) -> tuple[np.ndarray, np.ndarray]:
+def time_pass(model, inputs: list, half: bool, imgsz: int,
+              nms_iou: float = NMS_IOU) -> tuple[np.ndarray, np.ndarray]:
     import torch
 
     e2e = np.empty(len(inputs))
@@ -114,7 +116,8 @@ def time_pass(model, inputs: list, half: bool, imgsz: int) -> tuple[np.ndarray, 
         torch.cuda.synchronize()
         t0 = time.perf_counter()
         res = model.predict(
-            x, imgsz=imgsz, conf=CONF, quantize=16 if half else 32, device=DEVICE, batch=1, verbose=False
+            x, imgsz=imgsz, conf=CONF, iou=nms_iou, quantize=16 if half else 32, device=DEVICE, batch=1,
+            verbose=False,
         )
         torch.cuda.synchronize()
         e2e[i] = (time.perf_counter() - t0) * 1000.0
@@ -234,7 +237,7 @@ def build_summary(rec: dict) -> str:
         f"median {cfg['image_set']['size_median_wxh']}, max {cfg['image_set']['size_max_wxh']}",
         f"- warm-up: {cfg['warmup']} extra calls + one full untimed pass over all images "
         f"(plus one untimed file-path pass); repeats: {cfg['repeats']}",
-        f"- batch 1, imgsz {cfg['imgsz']}, conf {cfg['conf']}, iou {cfg['iou']} (default), "
+        f"- batch 1, imgsz {cfg['imgsz']}, conf {cfg['conf']}, NMS iou {cfg['iou']}, "
         f"max_det {cfg['max_det']} (default), device {cfg['device']}, {cfg['precision']}",
         f"- GPU activity before: {rec['gpu_activity_before']['compute_apps'] or 'no other compute apps'}, "
         f"util samples {rec['gpu_activity_before']['utilization_samples_pct']}",
@@ -279,6 +282,7 @@ def main() -> int:
     ap.add_argument("--name", required=True, help="output folder name under reports/speed/")
     ap.add_argument("--half", action="store_true", help="fp16 inference (default fp32)")
     ap.add_argument("--imgsz", type=int, default=IMGSZ, help="inference size; use the training size of the model (default 640)")
+    ap.add_argument("--nms-iou", type=float, default=NMS_IOU, help=f"NMS IoU (default {NMS_IOU}, same as evaluate.py)")
     ap.add_argument("--n", type=int, default=300, help="number of val images (default 300)")
     ap.add_argument("--warmup", type=int, default=50, help="discarded warm-up calls (default 50)")
     ap.add_argument("--repeats", type=int, default=3, help="timed passes (default 3)")
@@ -351,7 +355,7 @@ def main() -> int:
     model = YOLO(str(weights))
     precision = "fp16" if args.half else "fp32"
     env = environment(model, weights, args.imgsz)
-    kw = dict(imgsz=args.imgsz, conf=CONF, quantize=16 if args.half else 32, device=DEVICE, batch=1, verbose=False)
+    kw = dict(imgsz=args.imgsz, conf=CONF, iou=args.nms_iou, quantize=16 if args.half else 32, device=DEVICE, batch=1, verbose=False)
     print(f"Warm-up: {args.warmup} calls + 1 full pass over {len(frames)} images ({precision}) ...")
     for i in range(args.warmup):
         model.predict(frames[i % len(frames)], **kw)
@@ -368,10 +372,10 @@ def main() -> int:
     stg_f = None if args.no_file_pass else np.empty((args.repeats, len(frames), len(STAGES)))
     foreign: list[dict] = []
     for r in range(args.repeats):
-        e2e[r], stg[r] = time_pass(model, frames, args.half, args.imgsz)
+        e2e[r], stg[r] = time_pass(model, frames, args.half, args.imgsz, args.nms_iou)
         msg = f"repeat {r + 1}/{args.repeats}: median {np.median(e2e[r]):.2f} ms"
         if e2e_f is not None:
-            e2e_f[r], stg_f[r] = time_pass(model, str_paths, args.half, args.imgsz)
+            e2e_f[r], stg_f[r] = time_pass(model, str_paths, args.half, args.imgsz, args.nms_iou)
             msg += f" | from file: median {np.median(e2e_f[r]):.2f} ms"
         print(msg)
         fa = foreign_compute_apps()
@@ -403,7 +407,7 @@ def main() -> int:
             "batch": 1,
             "imgsz": args.imgsz,
             "conf": CONF,
-            "iou": 0.7,
+            "iou": args.nms_iou,
             "max_det": 300,
             "device": DEVICE,
             "precision": precision,

@@ -27,6 +27,7 @@ scripts/build_resampled.py   rdd4_v1 -> rdd4_v1_d40rs (pothole images listed twi
 scripts/train.py             training with named presets (fixed settings + one augmentation change)
 scripts/evaluate.py          mAP, per-class AP, P/R/F1 at a val-selected confidence, false-alarm rate
 scripts/benchmark_speed.py   batch-1 latency / FPS with a documented timing method
+scripts/run_pipeline.py      one-command resumable pipeline for another machine (data, train, eval, speed, zip)
 tests/                       unit tests for the evaluation logic
 docs/data.md                 dataset decisions, thresholds and limitations
 docs/evaluation.md           evaluation method (matching, threshold policy, letterbox sensitivity)
@@ -50,7 +51,39 @@ uv run python scripts/verify_dataset.py data/processed/rdd4_v1 --raw data/raw/RD
 ```
 
 The build is deterministic (seed 42). `data/processed/rdd4_v1/manifest.csv` in this repository records the
-split of every image, so the result can be checked against it.
+split of every image, so the result can be checked against it. To reproduce the exact split without
+re-running the grouping (e.g. on another OS), use `uv run python scripts/build_dataset.py --from-manifest
+data/processed/rdd4_v1/manifest.csv --overwrite`; it checks every image SHA-256 and class counts against the manifest.
+
+## Running the training pipeline on another machine (Windows)
+
+One command trains YOLOv8s and YOLO11n (preset A5_default, 100 epochs each), evaluates them on the val split,
+benchmarks speed and packs the results. It needs an NVIDIA GPU (12 GB VRAM or more recommended), about 25 GB free
+disk and about 9-10 hours in total on an RTX 4070 Super-class GPU (estimate: YOLOv8s 5-6 h, YOLO11n about 3 h;
+the PC must stay on).
+
+1. Install uv: open PowerShell and run `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`, then open a new terminal.
+   Install the current NVIDIA driver (570 or newer) and Git.
+2. Clone into a short folder outside OneDrive: `git clone https://github.com/BeratMert29/roadscan C:\roadscan`, then `cd C:\roadscan`.
+3. Create a Kaggle account, open https://www.kaggle.com/settings, click "Create New Token" under API, and save the
+   file as `%USERPROFILE%\.kaggle\kaggle.json` (a new-style token string goes into `%USERPROFILE%\.kaggle\access_token`).
+4. Run `uv sync`, then the one command:
+
+```
+uv run python scripts/run_pipeline.py
+```
+
+It checks the PC, downloads and extracts the dataset, rebuilds the exact split from `manifest.csv`, verifies it, then
+trains, evaluates and benchmarks both models. Windows sleep is blocked while it runs. If the GPU stays above 85 C it
+stops and says so. `--dry-run` only prints the checks and the plan; `--smoke` runs a tiny end-to-end test (about 6
+minutes, outputs are deleted afterwards).
+
+Resume: if it stops for any reason (Ctrl+C, power loss, reboot, overheating), run the same command again. Finished
+steps are skipped, an interrupted training continues from its last epoch. Do not use the GPU for anything else during
+the speed benchmark (the pipeline waits and retries if it is busy). The test split is never touched.
+
+Send back the single file `handoff\roadscan_results.zip` (printed at the end; it holds weights, metrics, plots,
+logs and `pipeline_env.json`). Logs live in `runs\logs\`; if something fails, send `runs\logs\pipeline.log` too.
 
 ## Dataset
 
@@ -120,12 +153,13 @@ threshold; it must reuse the val choice. Test is evaluated once, for the baselin
 
 | run | model | imgsz | mAP50 | mAP50-95 | D40 AP50-95 | micro-F1 | false alarms | latency |
 |---|---|---|---|---|---|---|---|---|
-| B0 | YOLOv8n, no augmentation | 640 | 0.388 | 0.174 | 0.108 | 0.459 | 10.1% | 5.4 ms |
-| A5 | YOLOv8n, default augmentation | 640 | 0.512 | 0.259 | 0.182 | 0.527 | 7.0% | 5.6 ms |
-| A5_960 | YOLOv8n, default augmentation | 960 | 0.529 | 0.263 | 0.193 | 0.541 | 7.2% | 5.5 ms |
+| B0 | YOLOv8n, no augmentation | 640 | 0.399 | 0.175 | 0.109 | 0.469 | 10.1% | 5.3 ms |
+| A5 | YOLOv8n, default augmentation | 640 | 0.527 | 0.260 | 0.184 | 0.541 | 8.5% | 5.3 ms |
+| A5_960 | YOLOv8n, default augmentation | 960 | 0.546 | 0.265 | 0.194 | 0.556 | 7.7% | 5.8 ms |
 
-Latency is the batch-1 median on an RTX 4070 Super (fp32). False alarms are the share of defect-free images
-with at least one detection.
+All numbers use NMS IoU 0.6, chosen on val on 2026-12-09 (see `docs/evaluation.md`; with the earlier 0.7 the
+mAP50-95 values were 0.174 / 0.259 / 0.263 and micro-F1 0.459 / 0.527 / 0.541). Latency is the batch-1 median on
+an RTX 4070 Super (fp32). False alarms are the share of defect-free images with at least one detection.
 
 Findings:
 
