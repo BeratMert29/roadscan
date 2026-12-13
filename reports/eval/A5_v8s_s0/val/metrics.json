@@ -1,0 +1,246 @@
+{
+  "config": {
+    "name": "A5_v8s_s0",
+    "split": "val",
+    "weights": "runs/A5_v8s_s0/weights/best.pt",
+    "weights_sha256": "4dad6052611c53451729b3eea162d66f1c98920d01704aa693520fdd1bfaf9a2",
+    "data": "/home/whis/projects/roadscan/data/processed/rdd4_v1/data.yaml",
+    "imgsz": 640,
+    "batch": 16,
+    "iou_match": 0.5,
+    "val_conf": 0.001,
+    "nms_iou": 0.6,
+    "augment": false,
+    "max_det": 300,
+    "pred_letterbox": "rect_per_image",
+    "pred_batch": 1,
+    "limit": null,
+    "partial": false,
+    "device": null,
+    "gpu": "NVIDIA GeForce RTX 4070 SUPER",
+    "versions": {
+      "python": "3.12.15",
+      "torch": "2.11.0+cu128",
+      "ultralytics": "8.4.220",
+      "numpy": "2.5.5"
+    },
+    "timestamp": "2026-12-13T12:23:04+03:00",
+    "seconds": {
+      "ultralytics_val": 35.8,
+      "predict": 53.1,
+      "total": 93.3
+    }
+  },
+  "counts": {
+    "n_images": 5746,
+    "n_empty_images": 2189,
+    "n_defective_images": 3557,
+    "n_boxes": 8235,
+    "boxes_per_class": {
+      "D00": 3894,
+      "D10": 1771,
+      "D20": 1590,
+      "D40": 980
+    },
+    "n_predictions_conf_0.001": 181070
+  },
+  "ultralytics": {
+    "map50": 0.554058158831325,
+    "map50_95": 0.27543995245913927,
+    "per_class": {
+      "D00": {
+        "ap50": 0.5626880783499861,
+        "ap50_95": 0.3018899191770137
+      },
+      "D10": {
+        "ap50": 0.5619268761616821,
+        "ap50_95": 0.27135646135140323
+      },
+      "D20": {
+        "ap50": 0.634190435219354,
+        "ap50_95": 0.3223522654398233
+      },
+      "D40": {
+        "ap50": 0.45742724559427766,
+        "ap50_95": 0.20616116386831673
+      }
+    },
+    "precision_recall_at_internal_f1_conf": {
+      "precision": 0.6262087209541111,
+      "recall": 0.5175742739302842,
+      "note": "Ultralytics P/R at its internal F1-optimal confidence on this split; not the operating point used below."
+    },
+    "n_instances_per_class": {
+      "D00": 3894,
+      "D10": 1771,
+      "D20": 1590,
+      "D40": 980
+    }
+  },
+  "operating_point": {
+    "conf": 0.2,
+    "conf_source": "selected_on_val_max_micro_f1",
+    "iou_match": 0.5,
+    "per_class": {
+      "D00": {
+        "tp": 2051,
+        "fp": 1411,
+        "fn": 1843,
+        "precision": 0.5924321201617562,
+        "recall": 0.5267077555213149,
+        "f1": 0.5576400217509516
+      },
+      "D10": {
+        "tp": 959,
+        "fp": 623,
+        "fn": 812,
+        "precision": 0.6061946902654868,
+        "recall": 0.541501976284585,
+        "f1": 0.5720250521920668
+      },
+      "D20": {
+        "tp": 904,
+        "fp": 486,
+        "fn": 686,
+        "precision": 0.6503597122302158,
+        "recall": 0.5685534591194968,
+        "f1": 0.6067114093959731
+      },
+      "D40": {
+        "tp": 397,
+        "fp": 254,
+        "fn": 583,
+        "precision": 0.6098310291858678,
+        "recall": 0.4051020408163265,
+        "f1": 0.486817903126916
+      },
+      "overall": {
+        "tp": 4311,
+        "fp": 2774,
+        "fn": 3924,
+        "precision": 0.6084685956245589,
+        "recall": 0.5234972677595628,
+        "f1": 0.5627937336814622
+      }
+    },
+    "image_level": {
+      "n_empty_images": 2189,
+      "n_empty_with_prediction": 172,
+      "false_alarm_rate": 0.07857469164001828,
+      "n_defective_images": 3557,
+      "n_defective_flagged": 3078,
+      "defective_flagged_rate": 0.8653359572673601,
+      "n_defective_with_tp": 2713,
+      "defective_tp_rate": 0.7627213944335114
+    },
+    "per_source": {
+      "China_Drone": {
+        "n_images": 357,
+        "tp": 320,
+        "fp": 159,
+        "fn": 127,
+        "precision": 0.6680584551148225,
+        "recall": 0.7158836689038032,
+        "f1": 0.6911447084233261,
+        "n_empty_images": 78,
+        "n_empty_with_prediction": 10,
+        "false_alarm_rate": 0.1282051282051282,
+        "defective_flagged_rate": 0.910394265232975,
+        "defective_tp_rate": 0.8136200716845878
+      },
+      "China_MotorBike": {
+        "n_images": 293,
+        "tp": 458,
+        "fp": 207,
+        "fn": 137,
+        "precision": 0.6887218045112782,
+        "recall": 0.7697478991596639,
+        "f1": 0.7269841269841271,
+        "n_empty_images": 14,
+        "n_empty_with_prediction": 0,
+        "false_alarm_rate": 0.0,
+        "defective_flagged_rate": 0.992831541218638,
+        "defective_tp_rate": 0.921146953405018
+      },
+      "Czech": {
+        "n_images": 424,
+        "tp": 97,
+        "fp": 82,
+        "fn": 179,
+        "precision": 0.5418994413407822,
+        "recall": 0.35144927536231885,
+        "f1": 0.42637362637362636,
+        "n_empty_images": 263,
+        "n_empty_with_prediction": 21,
+        "false_alarm_rate": 0.07984790874524715,
+        "defective_flagged_rate": 0.639751552795031,
+        "defective_tp_rate": 0.5031055900621118
+      },
+      "India": {
+        "n_images": 1156,
+        "tp": 357,
+        "fp": 246,
+        "fn": 544,
+        "precision": 0.5920398009950248,
+        "recall": 0.39622641509433965,
+        "f1": 0.47473404255319146,
+        "n_empty_images": 717,
+        "n_empty_with_prediction": 51,
+        "false_alarm_rate": 0.07112970711297072,
+        "defective_flagged_rate": 0.7608200455580866,
+        "defective_tp_rate": 0.6150341685649203
+      },
+      "Japan": {
+        "n_images": 1574,
+        "tp": 1325,
+        "fp": 879,
+        "fn": 1157,
+        "precision": 0.6011796733212341,
+        "recall": 0.5338436744560838,
+        "f1": 0.565514297908664,
+        "n_empty_images": 378,
+        "n_empty_with_prediction": 51,
+        "false_alarm_rate": 0.1349206349206349,
+        "defective_flagged_rate": 0.8695652173913043,
+        "defective_tp_rate": 0.7525083612040134
+      },
+      "Norway": {
+        "n_images": 1222,
+        "tp": 647,
+        "fp": 484,
+        "fn": 1378,
+        "precision": 0.5720601237842617,
+        "recall": 0.31950617283950616,
+        "f1": 0.4100126742712294,
+        "n_empty_images": 739,
+        "n_empty_with_prediction": 39,
+        "false_alarm_rate": 0.05277401894451962,
+        "defective_flagged_rate": 0.7598343685300207,
+        "defective_tp_rate": 0.6687370600414079
+      },
+      "United_States": {
+        "n_images": 720,
+        "tp": 1107,
+        "fp": 717,
+        "fn": 402,
+        "precision": 0.6069078947368421,
+        "recall": 0.7335984095427436,
+        "f1": 0.6642664266426642,
+        "n_empty_images": 0,
+        "n_empty_with_prediction": 0,
+        "false_alarm_rate": NaN,
+        "defective_flagged_rate": 0.9763888888888889,
+        "defective_tp_rate": 0.9097222222222222
+      }
+    }
+  },
+  "sweep": {
+    "grid_min": 0.01,
+    "grid_max": 0.95,
+    "grid_step": 0.01,
+    "selected_on_this_split": true,
+    "best_conf": 0.2,
+    "best_f1": 0.5627937336814622
+  },
+  "warnings": []
+}
