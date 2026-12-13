@@ -1,4 +1,4 @@
-"""One-command resumable pipeline: data, training of two models, val evaluation, speed benchmark, hand-off zip."""
+"""One-command resumable pipeline: data, training of a planned job list, val evaluation, speed benchmark, hand-off zip."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +41,7 @@ GPU_BUSY_RETRIES = 6
 GPU_BUSY_WAIT_S = 60
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
-EXIT_FAILED, EXIT_OVERHEAT, EXIT_INTERRUPTED = 1, 3, 130
+EXIT_FAILED, EXIT_OVERHEAT, EXIT_PAUSED, EXIT_INTERRUPTED = 1, 3, 4, 130
 WINDOWS = platform.system() == "Windows"
 
 
@@ -49,17 +49,45 @@ WINDOWS = platform.system() == "Windows"
 class Job:
     base: str
     model: str
+    preset: str = PRESET
+    seed: int = 0
+    speed: bool = True
 
 
-JOBS = (Job("A5_v8s_s0", "yolov8s.pt"), Job("A5_yolo11n_s0", "yolo11n.pt"))
+@dataclass(frozen=True)
+class Plan:
+    jobs: tuple[Job, ...]
+    log_stem: str
+    package: bool
+
+
+ABLATION_FAMILIES = ("mosaic", "geo", "hsv", "flip")
+
+PLANS = {
+    "capacity": Plan((Job("A5_v8s_s0", "yolov8s.pt"), Job("A5_yolo11n_s0", "yolo11n.pt")), "pipeline", True),
+    "ablation": Plan(
+        (Job("A5_v8n_s1", "yolov8n.pt", seed=1, speed=False),
+         Job("A5_v8n_s2", "yolov8n.pt", seed=2, speed=False),
+         *(Job(f"A5_no_{f}_v8n_s0", "yolov8n.pt", preset=f"A5_no_{f}", speed=False) for f in ABLATION_FAMILIES),
+         *(Job(f"B0_plus_{f}_v8n_s0", "yolov8n.pt", preset=f"B0_plus_{f}", speed=False) for f in ABLATION_FAMILIES),
+         Job("A5_v8s_s0_b16", "yolov8s.pt"),
+         Job("A5_yolo11n_s0_b16", "yolo11n.pt")),
+        "pipeline_ablation", False),
+}
 
 
 class Pipeline:
-    def __init__(self, smoke: bool) -> None:
+    def __init__(self, smoke: bool, plan: str = "capacity", stop_at: datetime | None = None,
+                 temp_limit: float = TEMP_LIMIT_C) -> None:
         self.smoke = smoke
+        self.plan_name = plan
+        self.plan = PLANS[plan]
+        self.jobs = self.plan.jobs
+        self.stop_at = stop_at
+        self.temp_limit = temp_limit
         self.prefix = "smoke_" if smoke else ""
-        self.log_path = LOGS / f"{self.prefix}pipeline.log"
-        self.state_path = LOGS / f"{self.prefix}pipeline_state.json"
+        self.log_path = LOGS / f"{self.prefix}{self.plan.log_stem}.log"
+        self.state_path = LOGS / f"{self.prefix}{self.plan.log_stem}_state.json"
         self.smi = find_smi()
         self.monitor: GpuMonitor | None = None
         self.failures: list[str] = []
@@ -145,17 +173,41 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+WSL_AWAKE_PS = ("Add-Type -Name P -Namespace W -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint "
+                "SetThreadExecutionState(uint f);'; [void][W.P]::SetThreadExecutionState([uint32]2147483649); "
+                "while ($true) { Start-Sleep -Seconds 60 }")
+
+
+def is_wsl() -> bool:
+    return platform.system() == "Linux" and "microsoft" in platform.release().lower()
+
+
 @contextlib.contextmanager
 def keep_awake():
     kernel32 = ctypes.windll.kernel32 if WINDOWS else None
+    helper: subprocess.Popen | None = None
     if kernel32 is not None:
         kernel32.SetThreadExecutionState.argtypes = [ctypes.c_uint32]
         kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+    elif is_wsl() and shutil.which("powershell.exe"):
+        with contextlib.suppress(OSError):
+            helper = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", WSL_AWAKE_PS],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         yield
     finally:
         if kernel32 is not None:
             kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+        if helper is not None and helper.poll() is None:
+            helper.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                helper.wait(timeout=10)
+
+
+def parse_stop_at(text: str, now: datetime) -> datetime:
+    hh, mm = (int(x) for x in text.split(":"))
+    target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return target if target > now else target + timedelta(days=1)
 
 
 class GpuMonitor(threading.Thread):
@@ -185,7 +237,7 @@ class GpuMonitor(threading.Thread):
         if temp is None:
             return
         self.temps.append(temp)
-        self.strikes = self.strikes + 1 if temp > TEMP_LIMIT_C else 0
+        self.strikes = self.strikes + 1 if temp > self.pipe.temp_limit else 0
         if self.strikes >= TEMP_STRIKES:
             self.overheated.set()
 
@@ -661,8 +713,12 @@ def step_train(pipe: Pipeline, job: Job) -> str:
     if state == "done":
         pipe.say(f"[train] {name}: already finished, skipping.")
         return "done"
+    if pipe.stop_at and datetime.now() >= pipe.stop_at:
+        pipe.say(f"[train] {name}: stop time {pipe.stop_at:%H:%M} reached, not starting.")
+        return "paused"
     out = ROOT / "runs" / name
-    cmd = [sys.executable, str(SCRIPTS / "train.py"), "--preset", PRESET, "--model", job.model, "--name", name]
+    cmd = [sys.executable, str(SCRIPTS / "train.py"), "--preset", job.preset, "--model", job.model, "--name", name,
+           "--seed", str(job.seed)]
     if state == "resume":
         cmd.append("--resume")
     elif pipe.smoke:
@@ -703,7 +759,12 @@ def step_train(pipe: Pipeline, job: Job) -> str:
                              + (f" | GPU {temp:.0f}C" if temp is not None else ""))
                 if monitor and monitor.overheated.is_set():
                     result = "overheated"
-                    graceful_stop(pipe, proc, out)
+                    graceful_stop(pipe, proc, out, f"GPU stayed above {pipe.temp_limit:.0f}C for {TEMP_STRIKES} "
+                                                   "checks in a row.")
+                    break
+                if pipe.stop_at and datetime.now() >= pipe.stop_at:
+                    result = "paused"
+                    graceful_stop(pipe, proc, out, f"Stop time {pipe.stop_at:%H:%M} reached.")
                     break
         except BaseException:
             kill_tree(proc)
@@ -714,8 +775,8 @@ def step_train(pipe: Pipeline, job: Job) -> str:
     if monitor:
         monitor.active.clear()
     pipe.add_timing(f"{name}:train", time.time() - start)
-    if result == "overheated":
-        return "overheated"
+    if result in ("overheated", "paused"):
+        return result
     if proc.returncode != 0 or run_state(name)[0] != "done":
         with open(log, "rb") as lf:
             lf.seek(max(0, log.stat().st_size - 6000))
@@ -729,9 +790,8 @@ def step_train(pipe: Pipeline, job: Job) -> str:
     return "done"
 
 
-def graceful_stop(pipe: Pipeline, proc: subprocess.Popen, out: Path) -> None:
-    pipe.say(f"[train] GPU stayed above {TEMP_LIMIT_C}C for {TEMP_STRIKES} checks in a row. Stopping after the "
-             "current epoch is saved ...")
+def graceful_stop(pipe: Pipeline, proc: subprocess.Popen, out: Path, reason: str) -> None:
+    pipe.say(f"[train] {reason} Stopping after the current epoch is saved ...")
     last = out / "weights" / "last.pt"
     mtime0 = last.stat().st_mtime if last.is_file() else 0.0
     rows0 = (read_progress(out / "results.csv") or (0,))[0]
@@ -823,7 +883,7 @@ def collect_package_files(pipe: Pipeline) -> list[tuple[Path, str]]:
             if p.is_file() and not any(part in skip for part in p.relative_to(base).parts) and p.suffix != ".cache":
                 items.append((p, p.relative_to(ROOT).as_posix()))
 
-    for job in JOBS:
+    for job in pipe.jobs:
         name = pipe.name(job)
         if (ROOT / "runs" / name).is_dir():
             add_tree(ROOT / "runs" / name)
@@ -904,31 +964,35 @@ def best_epoch_text(name: str) -> str:
 
 
 def cleanup_smoke(pipe: Pipeline) -> None:
-    for job in JOBS:
+    for job in pipe.jobs:
         name = pipe.name(job)
         for p in (ROOT / "runs" / name, ROOT / "reports" / "eval" / name, speed_dir(name, "fp32"), speed_dir(name, "fp16")):
             shutil.rmtree(p, ignore_errors=True)
         for log in LOGS.glob(f"*{name}*.log"):
             log.unlink(missing_ok=True)
-    for p in (HANDOFF / "smoke_roadscan_results.zip", pipe.state_path, LOGS / "smoke_pipeline.log"):
+    for p in (HANDOFF / "smoke_roadscan_results.zip", pipe.state_path, pipe.log_path):
         p.unlink(missing_ok=True)
 
 
 def print_plan(pipe: Pipeline) -> None:
-    pipe.say("\nPlan (re-running continues where it stopped):")
+    pipe.say(f"\nPlan '{pipe.plan_name}' (re-running continues where it stopped):")
     pipe.say(f"  1. Dataset download + extract : {'done' if raw_ready() else 'TODO (needs Kaggle token)'}")
     pipe.say(f"  2. Build split from manifest  : {'done' if processed_ready() else 'TODO'}")
     pipe.say(f"  3. Verify dataset             : {'done' if verified_ready() else 'TODO'}")
-    for job in JOBS:
+    for job in pipe.jobs:
         name = pipe.name(job)
         state, epoch = run_state(name) if (ROOT / "runs" / name).exists() else ("fresh", None)
         train = {"done": "done", "resume": f"resume after epoch {epoch}", "fresh": "TODO", "stale": "TODO (partial run moved aside)",
                  "broken": "TODO (checkpoint unreadable, run moved aside)"}[state]
-        pipe.say(f"  Train {name:<22}: {train}")
+        pipe.say(f"  Train {name:<22}: {train} ({job.preset}, {job.model}, seed {job.seed})")
         pipe.say(f"  Val evaluation              : {'done' if (eval_dir(pipe, name) / 'metrics.json').is_file() else 'TODO'}")
-        for tag in ("fp32", "fp16"):
-            pipe.say(f"  Speed {tag}                  : {'done' if (speed_dir(name, tag) / 'speed.json').is_file() else 'TODO'}")
-    pipe.say(f"  Package                     : {HANDOFF / (pipe.prefix + 'roadscan_results.zip')}")
+        if job.speed:
+            for tag in ("fp32", "fp16"):
+                pipe.say(f"  Speed {tag}                  : {'done' if (speed_dir(name, tag) / 'speed.json').is_file() else 'TODO'}")
+    if pipe.plan.package:
+        pipe.say(f"  Package                     : {HANDOFF / (pipe.prefix + 'roadscan_results.zip')}")
+    if pipe.stop_at:
+        pipe.say(f"  Stop time                   : {pipe.stop_at:%Y-%m-%d %H:%M} (training pauses after the current epoch)")
     if pipe.smoke:
         pipe.say("  (smoke mode: 1 epoch on 1% of the data; smoke_* outputs are deleted at the end)")
 
@@ -958,26 +1022,35 @@ def run_all(pipe: Pipeline, info: dict) -> int:
     for stage in (step_download_and_extract, step_build, step_verify):
         if not stage(pipe):
             return EXIT_FAILED
-    overheated = False
-    for job in JOBS:
+    overheated = paused = False
+    for job in pipe.jobs:
         name = pipe.name(job)
         outcome = step_train(pipe, job)
         if outcome == "overheated":
             overheated = True
             break
+        if outcome == "paused":
+            paused = True
+            break
         if outcome != "done":
             pipe.failures.append(f"{name}:train")
             break
         step_eval(pipe, job)
-        step_speed(pipe, job, "fp32")
-        step_speed(pipe, job, "fp16")
-    zip_path = step_package(pipe, info)
+        if job.speed:
+            step_speed(pipe, job, "fp32")
+            step_speed(pipe, job, "fp16")
+    zip_path = step_package(pipe, info) if pipe.plan.package else None
     pipe.say("\n=== Summary ===")
-    for job in JOBS:
+    for job in pipe.jobs:
         pipe.say(f"  {pipe.name(job)}: {best_epoch_text(pipe.name(job))}")
     pipe.say(f"  Total time this session: {fmt_dur(time.time() - pipe.t0)}")
+    if pipe.failures and (paused or overheated):
+        pipe.say("\nSome steps did not finish: " + ", ".join(pipe.failures) + ". They are retried on the next run.")
+    if paused:
+        pipe.say(f"\nPaused at the stop time {pipe.stop_at:%H:%M}. Run the same command again to continue.")
+        return EXIT_PAUSED
     if overheated:
-        pipe.say(f"\nTraining was stopped because the GPU was hotter than {TEMP_LIMIT_C}C for {TEMP_STRIKES} checks in a "
+        pipe.say(f"\nTraining was stopped because the GPU was hotter than {pipe.temp_limit:.0f}C for {TEMP_STRIKES} checks in a "
                  "row. Nothing is lost: let the PC cool down, improve airflow (open the case, clear dust, "
                  "close other programs), then run the same command again to continue.")
         return EXIT_OVERHEAT
@@ -987,6 +1060,8 @@ def run_all(pipe: Pipeline, info: dict) -> int:
         return EXIT_FAILED
     if zip_path:
         pipe.say(f"\nAll done. Send this file back: {zip_path} ({zip_path.stat().st_size / 2**20:.1f} MB)")
+    elif not pipe.plan.package:
+        pipe.say(f"\nAll jobs of plan '{pipe.plan_name}' done.")
     return 0
 
 
@@ -995,12 +1070,21 @@ def main() -> int:
     ap.add_argument("--smoke", action="store_true", help="tiny end-to-end test run (1 epoch, 1%% of train); outputs are smoke_*")
     ap.add_argument("--dry-run", action="store_true", help="print preflight and plan only")
     ap.add_argument("--keep-smoke", action="store_true", help="keep smoke_* outputs after a smoke run")
+    ap.add_argument("--plan", choices=sorted(PLANS), default="capacity",
+                    help="job list: capacity (v8s + yolo11n, default) or ablation (docs/experiments.md)")
+    ap.add_argument("--stop-at", default=None, metavar="HH:MM",
+                    help="pause training at this local time (next occurrence) after the current epoch; rerun to continue")
+    ap.add_argument("--temp-limit", type=float, default=TEMP_LIMIT_C, help="GPU temperature limit in C (default 85)")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8", errors="replace")
 
-    pipe = Pipeline(args.smoke)
+    try:
+        stop_at = parse_stop_at(args.stop_at, datetime.now()) if args.stop_at else None
+    except ValueError:
+        ap.error("--stop-at must look like 07:30")
+    pipe = Pipeline(args.smoke, args.plan, stop_at, args.temp_limit)
     info, errors, warns = preflight(pipe)
     pipe.warnings.extend(warns)
     print_preflight(pipe, info, errors, warns)
@@ -1017,7 +1101,8 @@ def main() -> int:
     code = EXIT_FAILED
     try:
         with keep_awake():
-            pipe.say("\nWindows sleep is blocked while the pipeline runs. Do not close this window." if WINDOWS else "")
+            pipe.say("\nWindows sleep is blocked while the pipeline runs. Do not close this window."
+                     if WINDOWS or is_wsl() else "")
             code = run_all(pipe, info)
     except KeyboardInterrupt:
         pipe.say("\nInterrupted. Run the same command again to continue where it stopped.")

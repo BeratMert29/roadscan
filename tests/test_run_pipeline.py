@@ -70,3 +70,47 @@ def test_parse_verify():
 
 def test_fmt_dur():
     assert rp.fmt_dur(3725) == "1:02:05"
+
+
+def test_parse_stop_at_next_occurrence():
+    now = rp.datetime(2026, 12, 13, 22, 30)
+    assert rp.parse_stop_at("07:30", now) == rp.datetime(2026, 12, 14, 7, 30)
+    assert rp.parse_stop_at("23:00", now) == rp.datetime(2026, 12, 13, 23, 0)
+    assert rp.parse_stop_at("22:30", now) == rp.datetime(2026, 12, 14, 22, 30)
+    with pytest.raises(ValueError):
+        rp.parse_stop_at("7", now)
+
+
+def test_plans_match_train_presets():
+    spec = importlib.util.spec_from_file_location(
+        "train", Path(__file__).resolve().parent.parent / "scripts" / "train.py")
+    tr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tr)
+    for plan in rp.PLANS.values():
+        names = [j.base for j in plan.jobs]
+        assert len(names) == len(set(names))
+        for job in plan.jobs:
+            assert job.preset in tr.PRESETS
+    capacity = rp.PLANS["capacity"]
+    assert [(j.base, j.model, j.preset, j.seed) for j in capacity.jobs] == [
+        ("A5_v8s_s0", "yolov8s.pt", "A5_default", 0), ("A5_yolo11n_s0", "yolo11n.pt", "A5_default", 0)]
+    assert capacity.log_stem == "pipeline" and capacity.package
+    ablation = {j.base: j for j in rp.PLANS["ablation"].jobs}
+    assert len(ablation) == 12
+    assert ablation["A5_v8n_s2"].seed == 2 and ablation["A5_v8n_s2"].preset == "A5_default"
+    assert ablation["A5_no_mosaic_v8n_s0"].preset == "A5_no_mosaic"
+    assert {j.model for j in ablation.values() if j.speed} == {"yolov8s.pt", "yolo11n.pt"}
+
+
+def test_ablation_presets_change_one_family():
+    spec = importlib.util.spec_from_file_location(
+        "train", Path(__file__).resolve().parent.parent / "scripts" / "train.py")
+    tr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tr)
+    full = {**tr.AUG_OFF, **tr.PRESETS["A5_default"]}
+    base = {**tr.AUG_OFF, **tr.PRESETS["B0"]}
+    for fam, keys in tr.FAMILIES.items():
+        no = {**tr.AUG_OFF, **tr.PRESETS[f"A5_no_{fam}"]}
+        plus = {**tr.AUG_OFF, **tr.PRESETS[f"B0_plus_{fam}"]}
+        assert {k for k in full if full[k] != no[k]} == set(keys)
+        assert {k for k in base if base[k] != plus[k]} == set(keys)

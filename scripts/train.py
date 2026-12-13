@@ -39,17 +39,22 @@ AUG_OFF = dict(
     mosaic=0.0, close_mosaic=0, mixup=0.0, cutmix=0.0, copy_paste=0.0,
 )
 
-A5_AUG = dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, translate=0.1, scale=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
+FAMILIES: dict[str, dict] = {
+    "hsv": dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4),
+    "geo": dict(translate=0.1, scale=0.5),
+    "flip": dict(fliplr=0.5),
+    "mosaic": dict(mosaic=1.0, close_mosaic=10),
+}
+
+A5_AUG = {k: v for fam in FAMILIES.values() for k, v in fam.items()}
 
 PRESETS: dict[str, dict] = {
     "B0": {},
-    "A1_geometric": dict(fliplr=0.5, translate=0.1, scale=0.5),
-    "A2_photometric": dict(hsv_h=0.015, hsv_s=0.7, hsv_v=0.4),
-    "A3_mosaic": dict(mosaic=1.0, close_mosaic=10),
-    "A4_mixup": dict(mixup=0.1),
     "A5_default": dict(A5_AUG),
     "A5_960": dict(A5_AUG, imgsz=960),
     "A5_d40rs": dict(A5_AUG),
+    **{f"A5_no_{f}": {**A5_AUG, **{k: AUG_OFF[k] for k in fam}} for f, fam in FAMILIES.items()},
+    **{f"B0_plus_{f}": dict(fam) for f, fam in FAMILIES.items()},
 }
 
 PRESET_DATA: dict[str, Path] = {
@@ -77,8 +82,9 @@ def main() -> None:
         if torch.load(last, map_location="cpu", weights_only=False).get("epoch", -1) == -1:
             raise SystemExit(f"{args.name} already finished; nothing to resume.")
         start = time.time()
+        record_start(out, args, None, None, resumed=True)
         YOLO(str(last)).train(resume=True)
-        write_run_info(out, args, None, time.time() - start, resumed=True)
+        record_end(out, time.time() - start)
         return
     if out.exists():
         raise SystemExit(f"{out} exists; choose a new --name or pass --resume.")
@@ -93,12 +99,18 @@ def main() -> None:
 
     start = time.time()
     model = YOLO(args.model)
+
+    def on_train_start(trainer) -> None:
+        if Path(trainer.save_dir).resolve() != out.resolve():
+            raise SystemExit(f"Ultralytics chose {trainer.save_dir} instead of {out}; refusing to continue.")
+        record_start(out, args, cfg, data, resumed=False)
+
+    model.add_callback("on_train_start", on_train_start)
     model.train(data=str(data), project=str(ROOT / "runs"), name=args.name, exist_ok=False, **cfg)
-    write_run_info(out, args, cfg, time.time() - start, data)
+    record_end(out, time.time() - start)
 
 
-def write_run_info(out: Path, args: argparse.Namespace, cfg: dict | None, seconds: float,
-                   data: Path | None = None, resumed: bool = False) -> None:
+def record_start(out: Path, args: argparse.Namespace, cfg: dict | None, data: Path | None, resumed: bool) -> None:
     path = out / "roadscan_run.json"
     info = json.loads(path.read_text()) if path.exists() else {}
     if cfg is not None:
@@ -106,11 +118,18 @@ def write_run_info(out: Path, args: argparse.Namespace, cfg: dict | None, second
     else:
         info.setdefault("preset", args.preset)
         info.setdefault("settings", "see args.yaml")
-    info.setdefault("sessions", []).append(dict(
-        finished=datetime.now().isoformat(timespec="seconds"), hours=round(seconds / 3600, 3), resumed=resumed))
+    info.setdefault("sessions", []).append(dict(started=datetime.now().isoformat(timespec="seconds"), resumed=resumed))
     info["env"] = dict(python=platform.python_version(), torch=torch.__version__,
                        ultralytics=ultralytics.__version__, cuda=torch.version.cuda,
                        gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)
+    path.write_text(json.dumps(info, indent=2, default=str))
+
+
+def record_end(out: Path, seconds: float) -> None:
+    path = out / "roadscan_run.json"
+    info = json.loads(path.read_text()) if path.exists() else {"sessions": [{}]}
+    info.setdefault("sessions", [{}])[-1].update(finished=datetime.now().isoformat(timespec="seconds"),
+                                                 hours=round(seconds / 3600, 3))
     path.write_text(json.dumps(info, indent=2, default=str))
 
 

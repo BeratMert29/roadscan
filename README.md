@@ -27,11 +27,13 @@ scripts/build_resampled.py   rdd4_v1 -> rdd4_v1_d40rs (pothole images listed twi
 scripts/train.py             training with named presets (fixed settings + one augmentation change)
 scripts/evaluate.py          mAP, per-class AP, P/R/F1 at a val-selected confidence, false-alarm rate
 scripts/benchmark_speed.py   batch-1 latency / FPS with a documented timing method
-scripts/run_pipeline.py      one-command resumable pipeline for another machine (data, train, eval, speed, zip)
+scripts/run_pipeline.py      resumable job runner: capacity runs on another machine, or the nightly ablation plan here
+scripts/compare_runs.py      run comparison: tables, seed noise, bootstrap confidence intervals, figures
 tests/                       unit tests for the evaluation logic
 docs/data.md                 dataset decisions, thresholds and limitations
 docs/evaluation.md           evaluation method (matching, threshold policy, letterbox sensitivity)
 docs/speed.md                speed benchmark method
+docs/experiments.md          ablation / seed / capacity plan and decision rule, fixed before the runs
 data/processed/rdd4_v1/      split definition (manifest.csv), summaries and verification report
 runs/<name>/                 training records (settings, per-epoch metrics, curves); weights not tracked
 reports/                     evaluation and speed reports
@@ -125,8 +127,9 @@ Presets add one change on top of "all augmentation off":
 | preset | change |
 |---|---|
 | `B0` | none (baseline) |
-| `A1_geometric` .. `A4_mixup` | one augmentation family each |
 | `A5_default` | Ultralytics default detection augmentation (HSV, translate, scale, flip, mosaic) |
+| `A5_no_<family>` | A5 with one family off (`mosaic`, `geo` = translate + scale, `hsv`, `flip`) |
+| `B0_plus_<family>` | B0 with only that family on |
 | `A5_960` | A5 at imgsz 960 |
 | `A5_d40rs` | A5 on the pothole-oversampled train view |
 
@@ -156,6 +159,11 @@ threshold; it must reuse the val choice. Test is evaluated once, for the baselin
 | B0 | YOLOv8n, no augmentation | 640 | 0.399 | 0.175 | 0.109 | 0.469 | 10.1% | 5.3 ms |
 | A5 | YOLOv8n, default augmentation | 640 | 0.527 | 0.260 | 0.184 | 0.541 | 8.5% | 5.3 ms |
 | A5_960 | YOLOv8n, default augmentation | 960 | 0.546 | 0.265 | 0.194 | 0.556 | 7.7% | 5.8 ms |
+| A5_v8s* | YOLOv8s, default augmentation | 640 | 0.554 | 0.275 | 0.206 | 0.563 | 7.9% | 5.5 ms |
+| A5_yolo11n* | YOLO11n, default augmentation | 640 | 0.518 | 0.256 | 0.176 | 0.534 | 7.4% | 5.9 ms |
+
+\* Trained on another PC (RTX 5060) with batch 8 instead of 16; evaluated and timed on this machine. They are
+repeated here with the standard settings as part of the ablation study (`docs/experiments.md`).
 
 All numbers use NMS IoU 0.6, chosen on val on 2026-12-09 (see `docs/evaluation.md`; with the earlier 0.7 the
 mAP50-95 values were 0.174 / 0.259 / 0.263 and micro-F1 0.459 / 0.527 / 0.541). Latency is the batch-1 median on
@@ -183,7 +191,8 @@ Done:
 
 Next:
 
-1. YOLOv8s and YOLO11n with A5 at 640 (capacity comparison).
+1. Ablation study (`docs/experiments.md`): two more A5 seeds for the noise level, each augmentation family removed
+   from A5 and added alone to B0, and YOLOv8s / YOLO11n repeated with batch 16 on this machine.
 2. Final model selection on val. Candidates are ranked by mAP@50:95; differences under 1 point count as ties,
    and ties go to the cheaper model.
 3. One test evaluation of the baseline and the selected model.
